@@ -36,8 +36,6 @@ async function fixture(t, routes) {
   return { origin: `http://fixture.test:${server.address().port}`, output, requests };
 }
 
-// RFC 4287 sections 4.2.7.2/4.2.7.3: absent rel means alternate;
-// self and enclosure links need not point to the HTML article.
 for (const [name, links] of [
   ['self and enclosure before HTML', '<link rel="self" type="application/atom+xml" href="/entry.xml"/><link rel="enclosure" type="audio/mpeg" href="/audio.mp3"/><link rel="alternate" type="text/html" href="/article"/>'],
   ['omitted relation', '<link rel="self" href="/entry.xml"/><link href="/article"/>'],

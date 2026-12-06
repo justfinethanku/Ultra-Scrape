@@ -39,7 +39,7 @@ const blocked = [
   '127.0.0.1', '127.255.255.254', '169.254.1.1', '169.254.169.254', '172.16.0.1',
   '172.31.255.255', '192.168.0.1', '224.0.0.1', '239.255.255.255', '240.0.0.1', '255.255.255.255',
   '2130706433', '0177.0.0.1', '0x7f000001', '127.1', '127.0.1', '0x7f.1', '0',
-  '2852039166', // 169.254.169.254 as a decimal integer
+  '2852039166',
   '[::]', '[::1]', '[fc00::1]', '[fdff:ffff::1]', '[fe80::1]', '[febf::1]', '[fec0::1]', '[ff02::1]',
   '[::ffff:127.0.0.1]', '[::ffff:10.0.0.1]', '[::ffff:100.64.0.1]', '[::ffff:169.254.169.254]',
   '[::ffff:172.16.0.1]', '[::ffff:192.168.0.1]', '[::ffff:0.0.0.0]', '[::ffff:224.0.0.1]',
@@ -166,7 +166,6 @@ test('public linked feeds, relative articles and cross-origin media still archiv
     else if (req.url === '/feed') res.end('<rss><channel><item><title>Article</title><link>article</link></item></channel></rss>');
     else res.end(article(`<img src="${media.url}/image.png">`));
   }, 'source.test');
-  // Proxy environment settings must not bypass destination checks or pinning.
   for (const name of ['HTTP_PROXY', 'http_proxy']) {
     const original = process.env[name];
     process.env[name] = 'http://127.0.0.1:1';

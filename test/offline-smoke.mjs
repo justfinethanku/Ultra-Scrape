@@ -1,5 +1,3 @@
-// Run with: node test/offline-smoke.mjs
-// All HTTP requests go to a synthetic fixture bound to loopback.
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { once } from 'node:events';

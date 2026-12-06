@@ -36,8 +36,7 @@ export async function download(targetUrl, options = {}) {
     await sleep(delay);
     logProgress(`[${i + 1}/${posts.length}] ${post.title}`);
     try {
-      // Only the single-page fallback represents the user-named source itself.
-      // Feed entries (even on the same host) and media never inherit the opt-in.
+      // Only the user-named single-page source gets allowPrivateNetwork; feed entries and media never inherit it.
       const html = await fetchHtml(post.url, {
         allowPrivateNetwork: options.allowPrivateNetwork === true &&
           discovery.summary.discoveryMethod === 'single-page' && post.url === url
@@ -63,8 +62,6 @@ export async function download(targetUrl, options = {}) {
     results
   };
 }
-
-// ---- core helpers ----
 
 async function fetchHtml(url, options) {
   const resp = await fetchResource(url, options);
@@ -126,7 +123,6 @@ async function processHtml(html, post, opts = {}) {
     rewriteImageSources(doc, mediaFiles);
   }
 
-  // Convert to markdown (a.k.a. Mike Dion files - .md = Mike Dion, get it?)
   const turndown = new TurndownService({ codeBlockStyle: 'fenced' });
   const markdown = turndown.turndown(doc.body.innerHTML || contentHtml);
 
@@ -166,7 +162,6 @@ function collectImages(doc, baseUrl) {
     try {
       urls.push(validateUrl(candidate, baseUrl));
     } catch {
-      // ignore bad URL
     }
   }
   return Array.from(new Set(urls));
