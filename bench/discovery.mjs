@@ -1,8 +1,3 @@
-// Compare the public discovery API against a saved baseline module, offline.
-// Example (from the repository root):
-// git show BASE:scripts/discovery-engine.js > scripts/.discovery-baseline.mjs
-// node bench/discovery.mjs scripts/.discovery-baseline.mjs
-// Remove the generated baseline module afterwards. Timings are evidence, not CI gates.
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { performance } from 'node:perf_hooks';
@@ -56,7 +51,6 @@ try {
     }
     const times = { baseline: [], candidate: [] };
     for (let i = 0; i < warmups + samples; i++) {
-      // Alternate order to reduce warmup and host-load bias; never run concurrently.
       const order = i % 2 ? ['candidate', 'baseline'] : ['baseline', 'candidate'];
       for (const name of order) {
         const start = performance.now();

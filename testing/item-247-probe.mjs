@@ -1,5 +1,3 @@
-// Item 247's two auditor-owned loopback fixtures, with fixed-behavior assertions.
-// Original: /home/lej/codex-burn/evidence/247/ssrf-probe.mjs
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -31,7 +29,6 @@ try {
   await assert.rejects(download(`${sourceUrl}/linked`, { output: root, delay: 0 }), /Blocked non-public/);
   await assert.rejects(discover(`${sourceUrl}/redirect`), /Blocked non-public/);
   assert.deepEqual(sourceHits, [], 'default policy blocks even the loopback source');
-  // Explicitly allow the source to exercise malicious content/Location handling.
   const result = await download(`${sourceUrl}/linked`, { output: root, delay: 0, allowPrivateNetwork: true });
   assert.equal(result.summary.succeeded, 1, 'source page can be archived after its linked feed is blocked');
   await assert.rejects(discover(`${sourceUrl}/redirect`, { allowPrivateNetwork: true }), /Blocked non-public/);

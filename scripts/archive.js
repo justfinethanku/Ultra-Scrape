@@ -1,5 +1,3 @@
-// Archive persistence owns paths, serialization and manifest updates.
-// It consumes extracted content and media buffers; it never fetches or parses HTML.
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
@@ -25,12 +23,10 @@ export async function persist(post, payload, outputDir, format) {
   };
   const frontmatter = renderFrontmatter(metadata);
   const content = `${frontmatter}\n\n${payload.markdown}\n`;
-  // Save as index.md (Mike Dion would be proud)
   await fs.writeFile(path.join(dir, 'index.md'), content, 'utf8');
   await fs.writeFile(path.join(dir, 'metadata.json'), JSON.stringify(metadata, null, 2), 'utf8');
   await fs.writeFile(path.join(dir, 'original.html'), payload.html || '', 'utf8');
 
-  // Simple manifest per domain
   const manifestPath = path.join(base, domain, 'index.json');
   await appendManifest(manifestPath, {
     url: post.url,
@@ -64,7 +60,6 @@ function renderFrontmatter(meta) {
 }
 
 function yamlEscape(value) {
-  // JSON double-quoted strings are also YAML scalars and preserve control characters.
   return JSON.stringify(String(value ?? ''));
 }
 
@@ -75,7 +70,6 @@ async function appendManifest(manifestPath, entry) {
     current = JSON.parse(buf);
     if (!Array.isArray(current.items)) current.items = [];
   } catch {
-    // ignore, new manifest
   }
   current.items.push(entry);
   await fs.mkdir(path.dirname(manifestPath), { recursive: true });

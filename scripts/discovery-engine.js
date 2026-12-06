@@ -10,16 +10,12 @@ export async function discover(targetUrl, options = {}) {
   const limit = options.limit || DEFAULT_LIMIT;
   const html = await fetchText(url, { allowPrivateNetwork: options.allowPrivateNetwork });
 
-  // 1) If body is a feed, parse directly
   if (looksLikeFeed(html)) {
     const feed = parseFeed(html, url);
     return buildDiscovery(feed, { source: 'direct-feed', limit });
   }
 
-  // Parse HTML once: the single-page fallback reuses this document after
-  // feed-link lookup, including when fetching a linked feed fails.
   const $ = cheerio.load(html || '');
-  // 2) Try to find linked feeds
   const feedLink = findFeedLink($, url);
   if (feedLink) {
     try {
@@ -29,11 +25,9 @@ export async function discover(targetUrl, options = {}) {
         return buildDiscovery(feed, { source: 'linked-feed', limit });
       }
     } catch {
-      // fall through to single-page fallback
     }
   }
 
-  // 3) Fallback: treat as single page target
   const meta = extractPageMetadata($, url);
   return {
     summary: {
@@ -48,8 +42,6 @@ export async function discover(targetUrl, options = {}) {
   };
 }
 
-// ---- helpers ----
-
 async function fetchText(url, options) {
   const resp = await fetchResource(url, options);
   return resp.data;
@@ -63,11 +55,9 @@ function looksLikeFeed(body) {
 function parseFeed(xml, baseUrl) {
   const parser = new XMLParser({ ignoreAttributes: false });
   const parsed = parser.parse(xml);
-  // Try RSS
   if (parsed?.rss?.channel?.item) {
     return normalizeRss(parsed.rss.channel.item, baseUrl);
   }
-  // Try Atom
   if (parsed?.feed?.entry) {
     return normalizeAtom(parsed.feed.entry, baseUrl);
   }
@@ -93,8 +83,7 @@ function normalizeAtom(entries, baseUrl) {
   const list = Array.isArray(entries) ? entries : [entries];
   return list.map((entry) => {
     const links = Array.isArray(entry.link) ? entry.link : [entry.link];
-    // Atom self/enclosure links can be XML or media. Archive only an HTML
-    // alternate; RFC 4287 defines an omitted relation as "alternate".
+    // RFC 4287 defines an omitted Atom link rel as "alternate"; ignore self/enclosure XML or media links.
     const link = links.find((candidate) => {
       if (!candidate?.['@_href']) return false;
       const relation = candidate['@_rel'] || 'alternate';
@@ -221,6 +210,5 @@ async function main() {
 }
 
 if (process.argv[1] && process.argv[1].endsWith('discovery-engine.js')) {
-  // Run only when executed directly
   main();
 }

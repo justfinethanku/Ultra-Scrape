@@ -1,5 +1,3 @@
-// Test-only socket boundary: DNS reports a public address; real HTTP goes only
-// to auditor-owned loopback fixtures. Production has no resolver/agent override.
 import assert from 'node:assert/strict';
 import dns from 'node:dns';
 import http from 'node:http';
@@ -17,9 +15,7 @@ export function installPublicNetwork(mock) {
   });
   const createConnection = http.Agent.prototype.createConnection;
   mock.method(http.Agent.prototype, 'createConnection', function (options, callback) {
-    // Let loopback sockets reach fixtures if the production guard regresses;
-    // swallowing an assertion here could hide a media request that is caught
-    // and skipped by the downloader.
+    // Let loopback sockets reach fixtures so production-guard regressions surface instead of being caught as skipped media.
     if (options.host === '127.0.0.1' || options.host === '::1') {
       return createConnection.call(this, options, callback);
     }
