@@ -157,3 +157,116 @@ for (const response of [{ status: 404, body: 'No feed' }, { body: '<html>Not a f
     assert.deepEqual(requests, ['/page', '/broken']);
   });
 }
+
+test('HTML discovery extracts linked Atom feeds and single-page metadata fallbacks', async (t) => {
+  const { origin } = await fixture(t, {
+    '/atom-linked': {
+      body: '<html><head><link rel="alternate" type="application/atom+xml" href="/atom.xml"></head><body></body></html>'
+    },
+    '/atom.xml': { body: atom('<link href="/article"/>') },
+    '/og-page': {
+      body: '<!doctype html><html><head><title>Ignored title</title>' +
+        '<meta property="og:title" content="OG Title">' +
+        '<meta property="article:published_time" content="2024-05-01T00:00:00Z">' +
+        '<meta property="article:tag" content="alpha"><meta property="article:tag" content="">' +
+        '<meta property="article:tag" content="beta">' +
+        '<meta property="og:description" content="OG Excerpt"></head>' +
+        '<body><time datetime="2023-01-01">Earlier</time></body></html>'
+    },
+    '/fallback-page': {
+      body: '<!doctype html><html><head><title>Plain &amp; Simple</title>' +
+        '<meta name="description" content="Meta Excerpt"></head>' +
+        '<body><time datetime="2024-06-15">June 15</time></body></html>'
+    }
+  });
+
+  const linked = await discover(`${origin}/atom-linked`);
+  assert.equal(linked.summary.discoveryMethod, 'linked-feed');
+  assert.equal(linked.posts[0].url, `${origin}/article`);
+
+  const og = await discover(`${origin}/og-page`);
+  assert.equal(og.summary.discoveryMethod, 'single-page');
+  assert.deepEqual(og.posts[0], {
+    url: `${origin}/og-page`,
+    title: 'OG Title',
+    date: '2024-05-01T00:00:00Z',
+    tags: ['alpha', 'beta'],
+    excerpt: 'OG Excerpt',
+    author: null
+  });
+
+  const fallback = await discover(`${origin}/fallback-page`);
+  assert.equal(fallback.summary.discoveryMethod, 'single-page');
+  assert.deepEqual(fallback.posts[0], {
+    url: `${origin}/fallback-page`,
+    title: 'Plain & Simple',
+    date: '2024-06-15',
+    tags: [],
+    excerpt: 'Meta Excerpt',
+    author: null
+  });
+});
+
+test('HTML discovery matches RSS and Atom link types case-insensitively in document order', async (t) => {
+  const { origin } = await fixture(t, {
+    '/rss-mixed': {
+      body: '<html><head><link rel="alternate" type="Application/RSS+XML" href="/rss.xml"></head></html>'
+    },
+    '/atom-upper': {
+      body: '<html><head><link rel="alternate" type="APPLICATION/ATOM+XML" href="/atom.xml"></head></html>'
+    },
+    '/rss-before-atom': {
+      body: '<html><head>' +
+        '<link rel="alternate" type="Application/RSS+XML" href="/rss.xml">' +
+        '<link rel="alternate" type="application/atom+xml" href="/atom.xml">' +
+        '</head></html>'
+    },
+    '/rss.xml': { body: rss([{ title: 'RSS article', url: '/rss-article' }]) },
+    '/atom.xml': { body: atom('<link href="/atom-article"/>') }
+  });
+
+  const mixedRss = await discover(`${origin}/rss-mixed`);
+  assert.equal(mixedRss.summary.discoveryMethod, 'linked-feed');
+  assert.equal(mixedRss.posts[0].url, `${origin}/rss-article`);
+
+  const upperAtom = await discover(`${origin}/atom-upper`);
+  assert.equal(upperAtom.summary.discoveryMethod, 'linked-feed');
+  assert.equal(upperAtom.posts[0].url, `${origin}/atom-article`);
+
+  const ordered = await discover(`${origin}/rss-before-atom`);
+  assert.equal(ordered.summary.discoveryMethod, 'linked-feed');
+  assert.equal(ordered.posts[0].url, `${origin}/rss-article`);
+});
+
+test('HTML discovery ignores inert template content for feed links and metadata', async (t) => {
+  const { origin, requests } = await fixture(t, {
+    '/page': {
+      body: '<!doctype html><html><head>' +
+        '<template>' +
+        '<link rel="alternate" type="application/rss+xml" href="/template-feed.xml">' +
+        '<meta property="og:title" content="Template Title">' +
+        '<meta property="article:published_time" content="2020-01-01T00:00:00Z">' +
+        '<meta property="article:tag" content="template-tag">' +
+        '<meta name="description" content="Template Excerpt">' +
+        '<title>Template Doc Title</title>' +
+        '<time datetime="2020-02-02">Old</time>' +
+        '</template>' +
+        '<title>Active Page Title</title>' +
+        '<meta name="description" content="Active Excerpt">' +
+        '</head><body><time datetime="2024-07-04">July 4</time></body></html>'
+    },
+    '/template-feed.xml': { body: rss([{ title: 'Should not fetch', url: '/ignored' }]) }
+  });
+
+  const result = await discover(`${origin}/page`);
+  assert.equal(result.summary.discoveryMethod, 'single-page');
+  assert.deepEqual(requests, ['/page']);
+  assert.deepEqual(result.posts[0], {
+    url: `${origin}/page`,
+    title: 'Active Page Title',
+    date: '2024-07-04',
+    tags: [],
+    excerpt: 'Active Excerpt',
+    author: null
+  });
+});

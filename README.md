@@ -16,7 +16,7 @@ Discover articles via RSS, Atom, or static HTML, then save selected articles as 
 
 ### Set up a local checkout
 
-Install Git, Node.js 20.18.1 or later, and npm 9 or later. Claude Code is
+Install Git, Node.js 20.19.0 or later, and npm 9 or later. Claude Code is
 required only for the slash command; the Node.js engines run independently.
 Dependency installation and offline checks were exercised on Linux with
 Node.js 22.22.2 and npm 10.9.7. Claude Code 2.1.318 recognizes the loading
@@ -140,6 +140,8 @@ The discovery engine:
 2. Detects if it's a feed, has linked feeds, or is a single page
 3. Extracts article metadata (title, URL, date, description, tags)
 4. Returns structured discovery data with up to 50 items (configurable)
+
+HTML feed-link and metadata extraction reads active document elements and ignores inert `<template>` content.
 
 ### Phase 2: Download
 
@@ -543,7 +545,7 @@ include a `LICENSE` file.
 
 Built with:
 - [axios](https://axios-http.com/) - HTTP client
-- [cheerio](https://cheerio.js.org/) - HTML parsing
+- [parse5](https://parse5.js.org/) - HTML parsing
 - [jsdom](https://github.com/jsdom/jsdom) - DOM implementation
 - [@mozilla/readability](https://github.com/mozilla/readability) - Article extraction
 - [turndown](https://github.com/mixmark-io/turndown) - HTML to Markdown conversion
