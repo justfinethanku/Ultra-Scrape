@@ -141,6 +141,8 @@ The discovery engine:
 3. Extracts article metadata (title, URL, date, description, tags)
 4. Returns structured discovery data with up to 50 items (configurable)
 
+HTML feed-link and metadata extraction reads active document elements and ignores inert `<template>` content.
+
 ### Phase 2: Download
 
 ```mermaid

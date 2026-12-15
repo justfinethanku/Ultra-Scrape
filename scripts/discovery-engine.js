@@ -140,7 +140,7 @@ function parseHtmlDocument(html) {
     const node = stack.pop();
     const tag = node.tagName;
     if (tag === 'link' && !seenFeedLink) {
-      const type = getAttr(node, 'type');
+      const type = getAttr(node, 'type')?.toLowerCase();
       if (type === 'application/rss+xml' || type === 'application/atom+xml') {
         seenFeedLink = true;
         feedHref = getAttr(node, 'href');
