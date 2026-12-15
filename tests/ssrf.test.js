@@ -8,6 +8,7 @@ import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import axios from 'axios';
 import { fetchResource } from '../scripts/http.js';
 import { discover } from '../scripts/discovery-engine.js';
@@ -208,7 +209,7 @@ test('HTTPS agents pin public IPv6 while preserving hostname and TLS verificatio
 test('CLI private source flag is explicit and supports discovery and single-page download', async (t) => {
   const source = await fixture(t, (_req, res) => res.end(article()));
   for (const engine of ['discovery', 'download']) {
-    const script = new URL(`../scripts/${engine}-engine.js`, import.meta.url).pathname;
+    const script = fileURLToPath(new URL(`../scripts/${engine}-engine.js`, import.meta.url));
     await assert.rejects(exec(process.execPath, [script, `${source.url}/page`]), /Blocked non-public/);
     const { stdout } = await exec(process.execPath, [script, `${source.url}/page`, '--allow-private-network',
       '--output', source.output, '--delay', '1']);

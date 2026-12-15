@@ -157,3 +157,52 @@ for (const response of [{ status: 404, body: 'No feed' }, { body: '<html>Not a f
     assert.deepEqual(requests, ['/page', '/broken']);
   });
 }
+
+test('HTML discovery extracts linked Atom feeds and single-page metadata fallbacks', async (t) => {
+  const { origin } = await fixture(t, {
+    '/atom-linked': {
+      body: '<html><head><link rel="alternate" type="application/atom+xml" href="/atom.xml"></head><body></body></html>'
+    },
+    '/atom.xml': { body: atom('<link href="/article"/>') },
+    '/og-page': {
+      body: '<!doctype html><html><head><title>Ignored title</title>' +
+        '<meta property="og:title" content="OG Title">' +
+        '<meta property="article:published_time" content="2024-05-01T00:00:00Z">' +
+        '<meta property="article:tag" content="alpha"><meta property="article:tag" content="">' +
+        '<meta property="article:tag" content="beta">' +
+        '<meta property="og:description" content="OG Excerpt"></head>' +
+        '<body><time datetime="2023-01-01">Earlier</time></body></html>'
+    },
+    '/fallback-page': {
+      body: '<!doctype html><html><head><title>Plain &amp; Simple</title>' +
+        '<meta name="description" content="Meta Excerpt"></head>' +
+        '<body><time datetime="2024-06-15">June 15</time></body></html>'
+    }
+  });
+
+  const linked = await discover(`${origin}/atom-linked`);
+  assert.equal(linked.summary.discoveryMethod, 'linked-feed');
+  assert.equal(linked.posts[0].url, `${origin}/article`);
+
+  const og = await discover(`${origin}/og-page`);
+  assert.equal(og.summary.discoveryMethod, 'single-page');
+  assert.deepEqual(og.posts[0], {
+    url: `${origin}/og-page`,
+    title: 'OG Title',
+    date: '2024-05-01T00:00:00Z',
+    tags: ['alpha', 'beta'],
+    excerpt: 'OG Excerpt',
+    author: null
+  });
+
+  const fallback = await discover(`${origin}/fallback-page`);
+  assert.equal(fallback.summary.discoveryMethod, 'single-page');
+  assert.deepEqual(fallback.posts[0], {
+    url: `${origin}/fallback-page`,
+    title: 'Plain & Simple',
+    date: '2024-06-15',
+    tags: [],
+    excerpt: 'Meta Excerpt',
+    author: null
+  });
+});

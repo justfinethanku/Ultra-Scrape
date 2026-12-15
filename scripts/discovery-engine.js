@@ -1,5 +1,5 @@
 import { XMLParser } from 'fast-xml-parser';
-import * as cheerio from 'cheerio';
+import { parse as parseHtml } from 'parse5';
 import { URL } from 'url';
 import { fetchResource, validateUrl } from './http.js';
 
@@ -15,8 +15,8 @@ export async function discover(targetUrl, options = {}) {
     return buildDiscovery(feed, { source: 'direct-feed', limit });
   }
 
-  const $ = cheerio.load(html || '');
-  const feedLink = findFeedLink($, url);
+  const doc = parseHtmlDocument(html || '');
+  const feedLink = findFeedLink(doc, url);
   if (feedLink) {
     try {
       const feedHtml = await fetchText(feedLink);
@@ -28,7 +28,7 @@ export async function discover(targetUrl, options = {}) {
     }
   }
 
-  const meta = extractPageMetadata($, url);
+  const meta = extractPageMetadata(doc, url);
   return {
     summary: {
       domain: new URL(url).hostname,
@@ -107,31 +107,103 @@ function normalizeTags(value) {
   return values.map((v) => safeString(typeof v === 'object' ? v?.['@_term'] ?? v?.['#text'] : v)).filter(Boolean);
 }
 
-function findFeedLink($, baseUrl) {
-  const candidates = $('link[type="application/rss+xml"], link[type="application/atom+xml"]');
-  if (candidates.length === 0) return null;
-  const href = candidates.first().attr('href');
-  return href ? resolveUrl(href, baseUrl) : null;
+function findFeedLink(doc, baseUrl) {
+  return doc.feedHref ? resolveUrl(doc.feedHref, baseUrl) : null;
 }
 
-function extractPageMetadata($, url) {
-  const title =
-    $('meta[property="og:title"]').attr('content') ||
-    $('title').text() ||
-    '(untitled)';
-  const date =
-    $('meta[property="article:published_time"]').attr('content') ||
-    $('time').attr('datetime') ||
-    null;
-  const tags = $('meta[property="article:tag"]')
-    .map((_, el) => $(el).attr('content'))
-    .get()
-    .filter(Boolean);
-  const excerpt =
-    $('meta[name="description"]').attr('content') ||
-    $('meta[property="og:description"]').attr('content') ||
-    null;
-  return { url, title: safeString(title), date, tags, excerpt, author: null };
+function extractPageMetadata(doc, url) {
+  const title = doc.ogTitle || doc.titleText || '(untitled)';
+  const date = doc.publishedTime || doc.timeDatetime || null;
+  const excerpt = doc.metaDescription || doc.ogDescription || null;
+  return { url, title: safeString(title), date, tags: doc.tags, excerpt, author: null };
+}
+
+function parseHtmlDocument(html) {
+  const root = parseHtml(html);
+  let feedHref;
+  let seenFeedLink = false;
+  let ogTitle;
+  let seenOgTitle = false;
+  let titleText = '';
+  let publishedTime;
+  let seenPublishedTime = false;
+  let timeDatetime;
+  let seenTime = false;
+  let metaDescription;
+  let seenMetaDescription = false;
+  let ogDescription;
+  let seenOgDescription = false;
+  const tags = [];
+
+  const stack = [...(root.childNodes || [])].reverse();
+  while (stack.length) {
+    const node = stack.pop();
+    const tag = node.tagName;
+    if (tag === 'link' && !seenFeedLink) {
+      const type = getAttr(node, 'type');
+      if (type === 'application/rss+xml' || type === 'application/atom+xml') {
+        seenFeedLink = true;
+        feedHref = getAttr(node, 'href');
+      }
+    } else if (tag === 'meta') {
+      const property = getAttr(node, 'property');
+      const name = getAttr(node, 'name');
+      if (property === 'og:title' && !seenOgTitle) {
+        seenOgTitle = true;
+        ogTitle = getAttr(node, 'content');
+      }
+      if (property === 'article:published_time' && !seenPublishedTime) {
+        seenPublishedTime = true;
+        publishedTime = getAttr(node, 'content');
+      }
+      if (property === 'article:tag') {
+        const content = getAttr(node, 'content');
+        if (content) tags.push(content);
+      }
+      if (name === 'description' && !seenMetaDescription) {
+        seenMetaDescription = true;
+        metaDescription = getAttr(node, 'content');
+      }
+      if (property === 'og:description' && !seenOgDescription) {
+        seenOgDescription = true;
+        ogDescription = getAttr(node, 'content');
+      }
+    } else if (tag === 'title') {
+      titleText += textContent(node);
+    } else if (tag === 'time' && !seenTime) {
+      seenTime = true;
+      timeDatetime = getAttr(node, 'datetime');
+    }
+
+    if (node.childNodes?.length) {
+      for (let i = node.childNodes.length - 1; i >= 0; i--) {
+        stack.push(node.childNodes[i]);
+      }
+    }
+  }
+
+  return { feedHref, ogTitle, titleText, publishedTime, timeDatetime, tags, metaDescription, ogDescription };
+}
+
+function getAttr(node, name) {
+  const attr = node.attrs?.find((a) => a.name === name);
+  return attr ? attr.value : undefined;
+}
+
+function textContent(node) {
+  let out = '';
+  const stack = [...(node.childNodes || [])].reverse();
+  while (stack.length) {
+    const current = stack.pop();
+    if (current.nodeName === '#text') {
+      out += current.value;
+    } else if (current.childNodes?.length) {
+      for (let i = current.childNodes.length - 1; i >= 0; i--) {
+        stack.push(current.childNodes[i]);
+      }
+    }
+  }
+  return out;
 }
 
 function resolveUrl(possiblyRelative, baseUrl) {
