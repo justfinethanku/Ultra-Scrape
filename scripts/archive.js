@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 
 export async function persist(post, payload, outputDir, format) {
   const base = path.resolve(outputDir);
@@ -8,9 +9,52 @@ export async function persist(post, payload, outputDir, format) {
   const date = typeof post.date === 'string' && post.date.trim() ? new Date(post.date) : null;
   const datePart = date && Number.isFinite(date.getTime()) ? date.toISOString().slice(0, 10) : 'undated';
   const slug = slugify(post.title || 'untitled');
-  const dir = path.join(base, domain, `${datePart}-${slug}`);
-  await fs.mkdir(path.join(dir, 'media'), { recursive: true });
+  const domainDir = path.join(base, domain);
+  await fs.mkdir(domainDir, { recursive: true });
+  const manifestPath = path.join(domainDir, 'index.json');
+  const pending = path.join(domainDir, '.index.json.tmp');
+  let dir = await fs.mkdtemp(path.join(domainDir, '.article-'));
+  let reserved = false;
+  try {
+    const metadata = await stageArticle(dir, post, payload);
+    await reserveManifest(pending);
+    reserved = true;
+    const manifest = await readManifest(manifestPath);
+    const target = await articlePath(domainDir, `${datePart}-${slug}`, manifest.items);
+    metadata.output_dir = target;
+    await fs.writeFile(path.join(dir, 'metadata.json'), JSON.stringify(metadata, null, 2), 'utf8');
+    manifest.items.push({
+      url: metadata.url,
+      path: target,
+      title: metadata.title,
+      date: metadata.date,
+      saved_at: metadata.saved_at,
+      format
+    });
+    await fs.writeFile(pending, JSON.stringify(manifest, null, 2));
+    await fs.rename(dir, target);
+    dir = target;
+    await fs.rename(pending, manifestPath);
+    return dir;
+  } catch (err) {
+    if (reserved) await fs.rm(pending, { force: true });
+    await fs.rm(dir, { recursive: true, force: true });
+    throw err;
+  }
+}
 
+async function articlePath(domainDir, name, items) {
+  const recorded = new Set(items.map(item => item.path));
+  const existing = new Set(await fs.readdir(domainDir));
+  for (let n = 1; ; n++) {
+    const candidate = n === 1 ? name : `${name}-${n}`;
+    const dir = path.join(domainDir, candidate);
+    if (!recorded.has(dir) && !existing.has(candidate)) return dir;
+  }
+}
+
+async function stageArticle(dir, post, payload) {
+  await fs.mkdir(path.join(dir, 'media'));
   for (const file of payload.mediaFiles || []) {
     const filePath = path.join(dir, 'media', file.fileName);
     await fs.writeFile(filePath, file.buffer);
@@ -18,26 +62,15 @@ export async function persist(post, payload, outputDir, format) {
 
   const metadata = {
     ...payload.metadata,
-    saved_at: new Date().toISOString(),
-    output_dir: dir
+    url: post.url,
+    saved_at: new Date().toISOString()
   };
   const frontmatter = renderFrontmatter(metadata);
   const content = `${frontmatter}\n\n${payload.markdown}\n`;
   await fs.writeFile(path.join(dir, 'index.md'), content, 'utf8');
-  await fs.writeFile(path.join(dir, 'metadata.json'), JSON.stringify(metadata, null, 2), 'utf8');
   await fs.writeFile(path.join(dir, 'original.html'), payload.html || '', 'utf8');
 
-  const manifestPath = path.join(base, domain, 'index.json');
-  await appendManifest(manifestPath, {
-    url: post.url,
-    path: dir,
-    title: metadata.title,
-    date: metadata.date,
-    saved_at: metadata.saved_at,
-    format
-  });
-
-  return dir;
+  return metadata;
 }
 
 function slugify(str) {
@@ -63,15 +96,27 @@ function yamlEscape(value) {
   return JSON.stringify(String(value ?? ''));
 }
 
-async function appendManifest(manifestPath, entry) {
-  let current = { items: [] };
-  try {
-    const buf = await fs.readFile(manifestPath, 'utf8');
-    current = JSON.parse(buf);
-    if (!Array.isArray(current.items)) current.items = [];
-  } catch {
+async function reserveManifest(pending) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await fs.writeFile(pending, '', { flag: 'wx' });
+      return;
+    } catch (err) {
+      if (err.code !== 'EEXIST') throw err;
+      if (attempt >= 100) throw new Error(`Archive busy or interrupted. Check ${pending}`);
+      await delay(20);
+    }
   }
-  current.items.push(entry);
-  await fs.mkdir(path.dirname(manifestPath), { recursive: true });
-  await fs.writeFile(manifestPath, JSON.stringify(current, null, 2));
+}
+
+async function readManifest(manifestPath) {
+  let current;
+  try {
+    current = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
+  } catch (err) {
+    if (err.code === 'ENOENT') return { items: [] };
+    throw new Error(`Cannot read archive manifest ${manifestPath}: ${err.message}`, { cause: err });
+  }
+  if (!Array.isArray(current?.items)) throw new Error(`Invalid archive manifest: ${manifestPath}`);
+  return current;
 }

@@ -243,8 +243,16 @@ output/
 
 Paths use the article URL's hostname and the feed date (UTC `YYYY-MM-DD`),
 or `undated` for a missing/invalid date. Titles become lowercase ASCII slugs.
-Running again writes into the same date/title directory and appends another
-manifest entry; this is not an incremental backup or deduplication system.
+Each successful save appends one entry to `index.json`. If a directory name is
+already on disk or recorded in the manifest, the next save adds `-2`, `-3`,
+and so on. This includes repeat saves of the same URL. Use the returned path
+to find the new copy. Older copies and their media stay in place.
+
+If the manifest is unreadable or damaged, the save fails and leaves it intact.
+After an abrupt stop, a leftover `.index.json.tmp` can block new saves. Once
+all writers to that domain have stopped, move that file aside and retry.
+Check for unfinished `.article-*` directories or an article that finished
+writing just before the manifest update and is missing from `index.json`.
 
 Each `index.md` (Mike Dion file) includes frontmatter:
 
