@@ -19,7 +19,7 @@ const local = createServer((req, res) => {
 const source = createServer((req, res) => {
   sourceHits.push(req.url);
   if (req.url === '/redirect') { res.writeHead(302, { Location: `${localUrl}/internal-article` }); res.end(); }
-  else res.end(`<html><link type="application/rss+xml" href="${localUrl}/internal-feed"><title>Source fixture</title></html>`);
+  else res.end(`<html><link type="application/rss+xml" href="${localUrl}/internal-feed"><title>Source fixture</title><article><p>Readable synthetic article content.</p></article></html>`);
 });
 try {
   await new Promise((resolve) => local.listen(0, '127.0.0.1', resolve));
