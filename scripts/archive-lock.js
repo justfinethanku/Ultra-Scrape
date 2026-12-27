@@ -27,7 +27,12 @@ export async function lockArchive(domain, { recovering = false } = {}) {
       }
     }
   } catch (err) {
-    await fs.rm(candidate, { recursive: true, force: true });
+    try {
+      await fs.rm(candidate, { recursive: true, force: true });
+    } catch (cause) {
+      const warning = `Failed to remove archive lock candidate ${candidate} (${errorDetail(cause)})`;
+      err.cleanupWarning = [err.cleanupWarning, warning].filter(Boolean).join(' ');
+    }
     throw err;
   }
   return {
@@ -42,12 +47,15 @@ export async function lockArchive(domain, { recovering = false } = {}) {
         const message = released
           ? `Archive lock released but could not remove retired directory ${candidate}`
           : `Failed to release ${lock}. The lock may still be present and block writes`;
-        const detail = cause.code && !cause.message.startsWith(cause.code)
-          ? `${cause.code}: ${cause.message}` : cause.message;
-        throw Object.assign(new Error(`${message} (${detail})`, { cause }), { code: cause.code });
+        throw Object.assign(new Error(`${message} (${errorDetail(cause)})`, { cause }), { code: cause.code });
       }
     }
   };
+}
+
+function errorDetail(cause) {
+  return cause.code && !cause.message.startsWith(cause.code)
+    ? `${cause.code}: ${cause.message}` : cause.message;
 }
 
 async function removeDeadOwner(lock) {

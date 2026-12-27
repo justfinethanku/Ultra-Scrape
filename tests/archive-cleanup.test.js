@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { lockArchive } from '../scripts/archive-lock.js';
 import { persist } from '../scripts/archive.js';
 
 async function fixture(t) {
@@ -24,6 +25,30 @@ function failRemoval(t, domain) {
     mock.mock.restore();
     await assert.rejects(fs.stat(path.join(domain, '.index.lock')), { code: 'ENOENT' });
     throw Object.assign(new Error('retirement failed'), { code: 'EIO' });
+  });
+}
+
+for (const cleanupFails of [false, true]) {
+  test(`a failed lock marker write preserves the original error (cleanup fails: ${cleanupFails})`, async (t) => {
+    const domain = 'synthetic.invalid';
+    const candidate = path.join(domain, '.lock-123-synthetic');
+    const failure = Object.assign(new Error('marker write failed'), { code: 'ENOSPC' });
+    t.mock.method(os, 'hostname', () => domain);
+    t.mock.method(fs, 'mkdtemp', async () => candidate);
+    t.mock.method(fs, 'writeFile', async () => { throw failure; });
+    const rm = t.mock.method(fs, 'rm', async () => {
+      if (cleanupFails) throw Object.assign(new Error('candidate removal failed'), { code: 'EIO' });
+    });
+    await assert.rejects(lockArchive(domain), err => {
+      assert.equal(err, failure);
+      if (cleanupFails) {
+        assert.ok(err.cleanupWarning.includes(candidate));
+        assert.match(err.cleanupWarning, /EIO.*candidate removal failed/);
+      } else assert.equal(err.cleanupWarning, undefined);
+      return true;
+    });
+    assert.equal(rm.mock.callCount(), 1);
+    assert.equal(rm.mock.calls[0].arguments[0], candidate);
   });
 }
 
