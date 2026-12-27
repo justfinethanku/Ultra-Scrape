@@ -1,10 +1,11 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
+import { randomUUID } from 'node:crypto';
+import { lockArchive } from './archive-lock.js';
 
 export async function persist(post, payload, outputDir, format) {
   const base = path.resolve(outputDir);
-  const domain = new URL(post.url).hostname.replace(/[^a-z0-9.-]/gi, '-');
+  const domain = archiveDomain(post.url);
   // Feed metadata is untrusted: never interpolate raw dates into a path.
   const date = typeof post.date === 'string' && post.date.trim() ? new Date(post.date) : null;
   const datePart = date && Number.isFinite(date.getTime()) ? date.toISOString().slice(0, 10) : 'undated';
@@ -14,23 +15,18 @@ export async function persist(post, payload, outputDir, format) {
   const manifestPath = path.join(domainDir, 'index.json');
   const pending = path.join(domainDir, '.index.json.tmp');
   let dir = await fs.mkdtemp(path.join(domainDir, '.article-'));
+  let lock;
   let reserved = false;
   try {
     const metadata = await stageArticle(dir, post, payload);
+    lock = await lockArchive(domainDir);
     await reserveManifest(pending);
     reserved = true;
     const manifest = await readManifest(manifestPath);
     const target = await articlePath(domainDir, `${datePart}-${slug}`, manifest.items);
     metadata.output_dir = target;
     await fs.writeFile(path.join(dir, 'metadata.json'), JSON.stringify(metadata, null, 2), 'utf8');
-    manifest.items.push({
-      url: metadata.url,
-      path: target,
-      title: metadata.title,
-      date: metadata.date,
-      saved_at: metadata.saved_at,
-      format
-    });
+    manifest.items.push(manifestEntry(metadata, format));
     await fs.writeFile(pending, JSON.stringify(manifest, null, 2));
     await fs.rename(dir, target);
     dir = target;
@@ -40,7 +36,17 @@ export async function persist(post, payload, outputDir, format) {
     if (reserved) await fs.rm(pending, { force: true });
     await fs.rm(dir, { recursive: true, force: true });
     throw err;
+  } finally {
+    await lock?.release();
   }
+}
+
+function archiveDomain(url) {
+  return new URL(url).hostname.replace(/[^a-z0-9.-]/gi, '-');
+}
+
+function manifestEntry({ url, output_dir: path, title, date, saved_at }, format) {
+  return { url, path, title, date, saved_at, format };
 }
 
 async function articlePath(domainDir, name, items) {
@@ -70,6 +76,11 @@ async function stageArticle(dir, post, payload) {
   await fs.writeFile(path.join(dir, 'index.md'), content, 'utf8');
   await fs.writeFile(path.join(dir, 'original.html'), payload.html || '', 'utf8');
 
+  metadata.file_sizes = {
+    markdown: Buffer.byteLength(content),
+    html: Buffer.byteLength(payload.html || ''),
+    media: Object.fromEntries((payload.mediaFiles || []).map(file => [file.fileName, file.buffer.byteLength]))
+  };
   return metadata;
 }
 
@@ -97,15 +108,11 @@ function yamlEscape(value) {
 }
 
 async function reserveManifest(pending) {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      await fs.writeFile(pending, '', { flag: 'wx' });
-      return;
-    } catch (err) {
-      if (err.code !== 'EEXIST') throw err;
-      if (attempt >= 100) throw new Error(`Archive busy or interrupted. Check ${pending}`);
-      await delay(20);
-    }
+  try {
+    await fs.writeFile(pending, '', { flag: 'wx' });
+  } catch (err) {
+    if (err.code !== 'EEXIST') throw err;
+    throw new Error(`Archive busy or interrupted. Check ${pending}`);
   }
 }
 
@@ -119,4 +126,89 @@ async function readManifest(manifestPath) {
   }
   if (!Array.isArray(current?.items)) throw new Error(`Invalid archive manifest: ${manifestPath}`);
   return current;
+}
+
+export async function recoverArchive(domainDir, { legacyStopped = false } = {}) {
+  const domain = path.resolve(domainDir);
+  const manifestPath = path.join(domain, 'index.json');
+  const pending = path.join(domain, '.index.json.tmp');
+  const lock = await lockArchive(domain, { recovering: true });
+  let reserved = false;
+  try {
+    const entries = await fs.readdir(domain, { withFileTypes: true });
+    const leftover = entries.find(entry => entry.name === '.index.json.tmp');
+    if (leftover && !leftover.isFile()) throw new Error(`Invalid pending file: ${pending}`);
+    if (leftover && !lock.reclaimed && !legacyStopped) {
+      throw new Error('Archive busy or interrupted. Stop older writers before using --legacy-stopped.');
+    }
+    if (!leftover) {
+      await reserveManifest(pending);
+      reserved = true;
+    }
+    const manifest = await readManifest(manifestPath);
+    const recorded = new Set(manifest.items.map(item => item.path));
+    const recovered = [];
+    const skipped = [];
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !/^(undated|\d{4}-\d{2}-\d{2})-/.test(entry.name)) continue;
+      const dir = path.join(domain, entry.name);
+      if (recorded.has(dir)) continue;
+      const metadata = await completeArticle(dir);
+      if (!metadata) {
+        skipped.push(dir);
+        continue;
+      }
+      manifest.items.push(manifestEntry(metadata, 'markdown'));
+      recovered.push(dir);
+    }
+    if (recovered.length) await publishManifest(manifestPath, manifest);
+    if (leftover) await fs.unlink(pending);
+    return { recovered, skipped };
+  } finally {
+    try {
+      if (reserved) await fs.unlink(pending);
+    } finally {
+      await lock.release();
+    }
+  }
+}
+
+async function publishManifest(manifestPath, manifest) {
+  const temp = `${manifestPath}.${randomUUID()}`;
+  try {
+    await fs.writeFile(temp, JSON.stringify(manifest, null, 2), { flag: 'wx' });
+    await fs.rename(temp, manifestPath);
+  } finally {
+    await fs.rm(temp, { force: true });
+  }
+}
+
+async function completeArticle(dir) {
+  try {
+    const files = await fs.readdir(dir, { withFileTypes: true });
+    const hasFile = name => files.some(file => file.name === name && file.isFile());
+    if (!['metadata.json', 'index.md', 'original.html'].every(hasFile) ||
+        !files.some(file => file.name === 'media' && file.isDirectory())) return;
+    const meta = JSON.parse(await fs.readFile(path.join(dir, 'metadata.json'), 'utf8'));
+    if (meta?.output_dir !== dir || typeof meta.saved_at !== 'string' || !Number.isFinite(Date.parse(meta.saved_at)) ||
+        (meta.tags != null && !Array.isArray(meta.tags)) || typeof meta.url !== 'string' ||
+        !URL.canParse(meta.url) || archiveDomain(meta.url) !== path.basename(path.dirname(dir))) return;
+    const content = await fs.readFile(path.join(dir, 'index.md'), 'utf8');
+    const prefix = `${renderFrontmatter(meta)}\n\n`;
+    if (!content.startsWith(prefix) || content.length <= prefix.length || !content.endsWith('\n')) return;
+    const sizes = meta.file_sizes;
+    if (sizes) {
+      if (Buffer.byteLength(content) !== sizes.markdown ||
+          (await fs.stat(path.join(dir, 'original.html'))).size !== sizes.html || !sizes.media) return;
+      for (const [name, size] of Object.entries(sizes.media)) {
+        if (path.basename(name) !== name) return;
+        const media = await fs.lstat(path.join(dir, 'media', name));
+        if (!media.isFile() || media.size !== size) return;
+      }
+    }
+    return meta;
+  } catch (err) {
+    if (err instanceof SyntaxError || err.code === 'ENOENT') return;
+    throw err;
+  }
 }

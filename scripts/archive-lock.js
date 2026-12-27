@@ -1,0 +1,56 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+
+export async function lockArchive(domain, { recovering = false } = {}) {
+  const lock = path.join(domain, '.index.lock');
+  const candidate = await fs.mkdtemp(path.join(domain, `.lock-${process.pid}-`));
+  const marker = path.basename(candidate);
+  const busy = new Error(`Archive busy or interrupted. Check ${lock}`);
+  let reclaimed = false;
+  try {
+    await fs.writeFile(path.join(candidate, marker), os.hostname());
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await fs.rename(candidate, lock);
+        break;
+      } catch (err) {
+        if (!['EEXIST', 'ENOTEMPTY'].includes(err.code)) throw err;
+        if (recovering) {
+          if (attempt || !(await removeDeadOwner(lock))) throw busy;
+          reclaimed = true;
+        } else {
+          if (attempt >= 100) throw busy;
+          await delay(20);
+        }
+      }
+    }
+  } catch (err) {
+    await fs.rm(candidate, { recursive: true, force: true });
+    throw err;
+  }
+  return {
+    reclaimed,
+    async release() {
+      await fs.rename(lock, candidate);
+      await fs.rm(candidate, { recursive: true, force: true });
+    }
+  };
+}
+
+async function removeDeadOwner(lock) {
+  const entries = await fs.readdir(lock);
+  const match = entries.length === 1 && /^\.lock-([1-9]\d*)-[a-zA-Z0-9]+$/.exec(entries[0]);
+  if (!match) return false;
+  const owner = path.join(lock, entries[0]);
+  if (await fs.readFile(owner, 'utf8') !== os.hostname()) return false;
+  try {
+    process.kill(Number(match[1]), 0);
+    return false;
+  } catch (err) {
+    if (err.code !== 'ESRCH') return false;
+  }
+  await fs.unlink(owner);
+  return true;
+}
