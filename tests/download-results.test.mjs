@@ -70,6 +70,7 @@ for (const args of [
 }
 
 for (const body of ['', ' \n\t', '<html><body>   </body></html>',
+  '<video src=""></video>', '<audio><source src="  "></audio>', '<iframe src=""></iframe>', '<svg></svg>',
   '<html><head><title>Loading</title></head><body></body></html>']) {
   test('empty body ' + JSON.stringify(body) + ' fails individually and batch continues', async () => {
     const r = await cli(['--no-media'], body);

@@ -133,8 +133,7 @@ async function processHtml(html, post, opts = {}) {
 
   const turndown = new TurndownService({ codeBlockStyle: 'fenced' });
   const markdown = turndown.turndown(doc.body.innerHTML);
-  if (!markdown.trim() && !mediaFiles.length &&
-      !doc.body.querySelector('video[src], audio[src], video source[src], audio source[src], iframe[src], embed[src], object[data], svg')) {
+  if (!markdown.trim() && !mediaFiles.length && !hasEmbeddedMedia(doc.body)) {
     throw new Error('Empty article content');
   }
 
@@ -149,6 +148,15 @@ async function processHtml(html, post, opts = {}) {
   };
 
   return { markdown, metadata, mediaFiles, html: doc.body.innerHTML };
+}
+
+function hasEmbeddedMedia(body) {
+  if (body.querySelector('svg > *')) return true;
+  for (const el of body.querySelectorAll('video, audio, video source, audio source, iframe, embed, object')) {
+    if (el.getAttribute(el.localName === 'object' ? 'data' : 'src')?.trim()) return true;
+    if (el.localName === 'iframe' && el.getAttribute('srcdoc')?.trim()) return true;
+  }
+  return false;
 }
 
 function collectImages(doc, baseUrl) {
