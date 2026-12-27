@@ -73,7 +73,7 @@ export async function download(targetUrl, options = {}) {
 
 async function fetchHtml(url, options) {
   const resp = await fetchResource(url, options);
-  if (!resp.data) throw new Error('Empty response body');
+  if (!resp.data || !resp.data.trim()) throw new Error('Empty response body');
   return resp.data;
 }
 
@@ -87,11 +87,11 @@ function applyFilters(posts, filters, hardLimit) {
     const end = new Date(filters.dateRange.end).getTime();
     filtered = filtered.filter((p) => !p.date || new Date(p.date).getTime() <= end);
   }
-  if (filters?.tags?.length) {
+  if (filters.tags) {
     const tagSet = new Set(filters.tags.map((t) => t.toLowerCase()));
     filtered = filtered.filter((p) => (p.tags || []).some((t) => tagSet.has(String(t).toLowerCase())));
   }
-  if (filters?.urls?.length) {
+  if (filters.urls) {
     const urlSet = new Set(filters.urls);
     filtered = filtered.filter((p) => urlSet.has(p.url));
   }
@@ -132,7 +132,10 @@ async function processHtml(html, post, opts = {}) {
   }
 
   const turndown = new TurndownService({ codeBlockStyle: 'fenced' });
-  const markdown = turndown.turndown(doc.body.innerHTML || contentHtml);
+  const markdown = turndown.turndown(doc.body.innerHTML);
+  if (!markdown.trim() && !mediaFiles.length && !hasEmbeddedMedia(doc.body)) {
+    throw new Error('Empty article content');
+  }
 
   const metadata = {
     url: post.url,
@@ -144,7 +147,16 @@ async function processHtml(html, post, opts = {}) {
     contentLength: parsed?.length || markdown.length
   };
 
-  return { markdown, metadata, mediaFiles, html: doc.body.innerHTML || contentHtml };
+  return { markdown, metadata, mediaFiles, html: doc.body.innerHTML };
+}
+
+function hasEmbeddedMedia(body) {
+  if (body.querySelector('svg > *')) return true;
+  for (const el of body.querySelectorAll('video, audio, video source, audio source, iframe, embed, object')) {
+    if (el.getAttribute(el.localName === 'object' ? 'data' : 'src')?.trim()) return true;
+    if (el.localName === 'iframe' && el.getAttribute('srcdoc')?.trim()) return true;
+  }
+  return false;
 }
 
 function collectImages(doc, baseUrl) {
@@ -239,6 +251,50 @@ function safeResolve(candidate, baseUrl) {
   }
 }
 
+function validDateBound(value) {
+  if (typeof value !== 'string' || Number.isNaN(Date.parse(value))) return false;
+  const iso = /^(?:[+-]\d{6}|\d{4})-\d{2}-(\d{2})/.exec(value.trim());
+  return !iso || new Date(iso[0] + 'T00:00:00Z').getUTCDate() === Number(iso[1]);
+}
+
+function validateFilters(filters) {
+  if (!filters || typeof filters !== 'object' || Array.isArray(filters)) {
+    throw new Error('--filters requires a JSON object');
+  }
+  for (const key of Object.keys(filters)) {
+    if (!['tags', 'urls', 'limit', 'dateRange'].includes(key)) throw new Error(`Unknown filter: ${key}`);
+  }
+  for (const key of ['tags', 'urls']) {
+    const values = filters[key];
+    if (values !== undefined && (!Array.isArray(values) || values.some(v => typeof v !== 'string'))) {
+      throw new Error(`Filter ${key} requires an array of strings`);
+    }
+  }
+  const { limit, dateRange } = filters;
+  if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 0)) {
+    throw new Error('Invalid filter limit');
+  }
+  if (dateRange !== undefined) {
+    if (!dateRange || typeof dateRange !== 'object' || Array.isArray(dateRange)) {
+      throw new Error('Invalid dateRange filter');
+    }
+    for (const [key, value] of Object.entries(dateRange)) {
+      if (!['start', 'end'].includes(key) || !validDateBound(value)) {
+        throw new Error(`Invalid dateRange.${key}`);
+      }
+    }
+  }
+}
+
+function parseCount(flag, value) {
+  const count = Number(value);
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(count)) {
+    throw new Error(`Invalid integer for ${flag}`);
+  }
+  if (flag === '--delay' && count > 2_147_483_647) throw new Error('--delay exceeds the timer limit');
+  return count;
+}
+
 function parseArgs(argv) {
   const [, , url, ...rest] = argv;
   const opts = {
@@ -253,17 +309,18 @@ function parseArgs(argv) {
     const arg = rest[i];
     switch (arg) {
       case '--delay':
-        opts.delay = parseInt(rest[++i], 10) || DEFAULT_DELAY;
+        opts.delay = parseCount(arg, rest[++i]) || DEFAULT_DELAY;
         break;
       case '--limit':
-        opts.limit = parseInt(rest[++i], 10) || DEFAULT_LIMIT;
+        opts.limit = parseCount(arg, rest[++i]) || DEFAULT_LIMIT;
         break;
       case '--format':
-        opts.format = rest[++i] || 'markdown';
+      case '--output': {
+        const value = rest[++i];
+        if (!value || value.startsWith('--')) throw new Error(`Missing value for ${arg}`);
+        opts[arg.slice(2)] = value;
         break;
-      case '--output':
-        opts.output = rest[++i] || 'output';
-        break;
+      }
       case '--allow-private-network':
         opts.allowPrivateNetwork = true;
         break;
@@ -276,9 +333,10 @@ function parseArgs(argv) {
         } catch {
           throw new Error('Invalid JSON for --filters');
         }
+        validateFilters(opts.filters);
         break;
       default:
-        break;
+        throw new Error(`Unknown argument: ${arg}`);
     }
   }
   return { url, options: opts };
