@@ -276,6 +276,25 @@ fields are omitted when missing. `original.html`
 contains extracted HTML, not the original HTTP response body. With
 `--no-media`, the `media/` directory is empty and image URLs remain remote.
 
+### Check a cleanup warning
+
+A download with `status: "success"` and a `cleanupWarning` is already saved
+and indexed. Retrying creates another copy. Read the warning in the result
+JSON or on stderr.
+
+- If the lock was released, the named retired `.lock-*` directory does
+  not block new saves.
+- If `.index.lock` could not be released, it may block new saves. Stop writers
+  and follow the recovery steps below.
+
+A failed download can also have a `cleanupWarning`. Its `error` field gives
+the original reason the save failed.
+
+For direct Node.js calls, `persist(post, payload, outputDir, format)` still
+returns a path string and prints any cleanup warning to stderr. Pass
+`{ withDetails: true }` as the fifth argument to receive an object with
+`path` and an optional `cleanupWarning` for your own reporting.
+
 ### Recover an article after an interrupted save
 
 Run recovery if a save reports `Archive busy or interrupted` or an article

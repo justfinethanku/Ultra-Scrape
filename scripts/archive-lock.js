@@ -33,8 +33,19 @@ export async function lockArchive(domain, { recovering = false } = {}) {
   return {
     reclaimed,
     async release() {
-      await fs.rename(lock, candidate);
-      await fs.rm(candidate, { recursive: true, force: true });
+      let released = false;
+      try {
+        await fs.rename(lock, candidate);
+        released = true;
+        await fs.rm(candidate, { recursive: true, force: true });
+      } catch (cause) {
+        const message = released
+          ? `Archive lock released but could not remove retired directory ${candidate}`
+          : `Failed to release ${lock}. The lock may still be present and block writes`;
+        const detail = cause.code && !cause.message.startsWith(cause.code)
+          ? `${cause.code}: ${cause.message}` : cause.message;
+        throw Object.assign(new Error(`${message} (${detail})`, { cause }), { code: cause.code });
+      }
     }
   };
 }

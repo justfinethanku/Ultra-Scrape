@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import fs, { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -269,4 +269,25 @@ test('HTML discovery ignores inert template content for feed links and metadata'
     excerpt: 'Active Excerpt',
     author: null
   });
+});
+
+test('download counts a published article and reports retired lock cleanup in JSON and stderr', async (t) => {
+  const { origin, output } = await fixture(t, { '/news': { body: article('News') } });
+  t.mock.method(fs, 'rm', async (file, options) => {
+    if (path.basename(file).startsWith('.lock-')) throw Object.assign(new Error('cleanup failed'), { code: 'EIO' });
+    return rm(file, options);
+  });
+  const stderr = t.mock.method(process.stderr, 'write', () => true);
+  const result = await download(origin + '/news', { output, delay: 0, noMedia: true });
+  assert.deepEqual(result.summary, { attempted: 1, succeeded: 1 });
+  const [entry] = result.results;
+  assert.equal(entry.status, 'success');
+  assert.equal(entry.path, path.join(output, 'fixture.test', 'undated-news'));
+  const manifest = JSON.parse(await readFile(path.join(output, 'fixture.test', 'index.json'), 'utf8'));
+  assert.deepEqual(manifest.items.map(item => item.path), [entry.path]);
+  assert.match(entry.cleanupWarning, /released.*retired.*EIO/i);
+  const log = stderr.mock.calls.map(call => call.arguments[0]).join('');
+  assert.match(log, /WARNING.*saved/i);
+  assert.ok(log.includes(entry.cleanupWarning));
+  assert.doesNotMatch(log, /ERROR downloading/);
 });
