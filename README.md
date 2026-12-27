@@ -563,12 +563,6 @@ to two workers.
 | 429/403 or timeout | Stop and inspect the response; increase article delays or reduce limits before a later run. There is no automatic retry/backoff. |
 | `Blocked non-public destination` | Public destinations are the default. For a trusted private article, explicitly opt in with `--allow-private-network` for that article URL; the flag does not grant access to feed entries, media, or redirects. |
 
-The audited lockfile still produces a moderate `npm audit` alert. The
-[dependency assessment in PR #2](https://github.com/justfinethanku/Ultra-Scrape/pull/2)
-records the XMLBuilder alert and its reachability assessment. Installation
-success does not mean the audit is clear; do not apply an unreviewed
-`npm audit fix --force` as a setup step.
-
 ---
 
 ## 📋 Roadmap
