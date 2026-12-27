@@ -133,7 +133,10 @@ async function processHtml(html, post, opts = {}) {
 
   const turndown = new TurndownService({ codeBlockStyle: 'fenced' });
   const markdown = turndown.turndown(doc.body.innerHTML);
-  if (!markdown.trim() && !mediaFiles.length) throw new Error('Empty article content');
+  if (!markdown.trim() && !mediaFiles.length &&
+      !doc.body.querySelector('video[src], audio[src], video source[src], audio source[src], iframe[src], embed[src], object[data], svg')) {
+    throw new Error('Empty article content');
+  }
 
   const metadata = {
     url: post.url,

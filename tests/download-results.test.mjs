@@ -15,7 +15,7 @@ const posts = ['first', 'middle', 'last'].map((title, i) => ({
 }));
 
 async function cli(args, middle = 'sample', feed = posts) {
-  const fetched = [], saved = [], delays = [];
+  const fetched = [], saved = [], savedHtml = [], delays = [];
   let code = 0, discoveries = 0, stdout = '', stderr = '';
   await runInNewContext(source, {
     process: {
@@ -33,13 +33,14 @@ async function cli(args, middle = 'sample', feed = posts) {
       return { data: url === posts[1].url ? middle : 'sample' };
     },
     JSDOM, Readability, TurndownService, URL,
-    persist(post, { markdown }, output, format, options) {
+    persist(post, { markdown, html }, output, format, options) {
       saved.push([post.title, markdown]);
+      savedHtml.push(html);
       const path = output + '/' + post.title;
       return options?.withDetails ? { path } : path;
     }
   });
-  return { code, discoveries, fetched, saved, delays, stderr, json: stdout && JSON.parse(stdout) };
+  return { code, discoveries, fetched, saved, savedHtml, delays, stderr, json: stdout && JSON.parse(stdout) };
 }
 
 for (const key of ['urls', 'tags']) {
@@ -77,6 +78,15 @@ for (const body of ['', ' \n\t', '<html><body>   </body></html>',
     assert.deepEqual(r.json.results.map(item => item.status), ['success', 'failed', 'success']);
     assert.match(r.json.results[1].error, /Empty (response body|article content)/);
     assert.deepEqual(r.saved, [['first', 'sample'], ['last', 'sample']]);
+  });
+}
+
+for (const media of ['<video controls src="movie.webm"></video>', '<audio><source src="clip.ogg"></audio>']) {
+  test('preserve media-only article HTML for ' + media, async () => {
+    const r = await cli(['--no-media'], '<article>' + media + '</article>', [posts[1]]);
+    assert.equal(r.json.summary.succeeded, 1);
+    assert.match(r.savedHtml[0], /src="(?:movie.webm|clip.ogg)"/);
+    assert.deepEqual(r.fetched, [posts[1].url]);
   });
 }
 
