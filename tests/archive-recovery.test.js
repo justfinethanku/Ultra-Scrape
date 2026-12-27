@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -192,4 +194,82 @@ test('recovery preserves both manifests if publishing the repair fails', async (
   await assert.rejects(archive.recoverArchive(domain), /publish failed/);
   assert.deepEqual(await fs.readFile(manifest), current);
   assert.deepEqual(await fs.readFile(pending), proposed);
+});
+
+function failRecoveryCleanup(t, pending, busyTempPrefix) {
+  const { rm, unlink } = fs;
+  t.mock.method(fs, 'rm', async (file, options) => {
+    if (busyTempPrefix && file.startsWith(busyTempPrefix)) throw new Error('repair temp busy');
+    if (path.basename(file).startsWith('.lock-')) throw new Error('retired lock busy');
+    return rm(file, options);
+  });
+  t.mock.method(fs, 'unlink', async file => {
+    if (file === pending) throw new Error('reservation busy');
+    return unlink(file);
+  });
+}
+
+test('a partial repair write keeps its original error and reports each cleanup failure', async (t) => {
+  const { root, domain, manifest, pending } = await fixture(t);
+  const before = await fs.readFile(manifest);
+  const post = { url: 'https://archive.example/report', title: 'Report', date: '+010001-02-03T00:00:00Z' };
+  const dir = await archive.persist(post, { metadata: post, markdown: 'Report' }, root, 'markdown');
+  await fs.writeFile(manifest, before);
+
+  const failure = Object.assign(new Error('repair write failed'), { code: 'ENOSPC' });
+  const { open } = fs;
+  t.mock.method(fs, 'open', async (file, flags) => {
+    const handle = await open(file, flags);
+    if (file.startsWith(manifest + '.')) {
+      t.mock.method(handle, 'writeFile', async () => {
+        await handle.write('{');
+        throw failure;
+      });
+    }
+    return handle;
+  });
+  failRecoveryCleanup(t, pending, manifest + '.');
+  try {
+    await assert.rejects(archive.recoverArchive(domain), err => err === failure);
+  } finally {
+    t.mock.restoreAll();
+  }
+  assert.match(failure.cleanupWarning, /repair temp busy/);
+  assert.match(failure.cleanupWarning, /reservation busy/);
+  assert.match(failure.cleanupWarning, /retired lock busy/);
+  assert.deepEqual(await fs.readFile(manifest), before);
+  await assert.rejects(fs.stat(path.join(domain, '.index.lock')), { code: 'ENOENT' });
+  assert.deepEqual((await archive.recoverArchive(domain, { legacyStopped: true })).recovered, [dir]);
+  assert.deepEqual((await archive.recoverArchive(domain)).recovered, []);
+});
+
+test('recovery leaves a colliding temporary file intact through cleanup and retry', async (t) => {
+  const { domain, manifest, pending, two, save } = await fixture(t);
+  const before = await fs.readFile(manifest);
+  save('two');
+  const complete = await fs.readFile(manifest);
+  await fs.writeFile(manifest, before);
+  const id = crypto.randomUUID();
+  const other = `${manifest}.${id}`;
+  await fs.writeFile(other, 'other writer', { flag: 'wx' });
+  t.mock.method(crypto, 'randomUUID', () => id);
+  syncBuiltinESMExports();
+  try {
+    failRecoveryCleanup(t, pending);
+    await assert.rejects(archive.recoverArchive(domain), {
+      code: 'EEXIST', path: other, cleanupWarning: /reservation busy.*retired lock busy/
+    });
+  } finally {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual(await fs.readFile(manifest), before);
+  assert.equal(await fs.readFile(pending, 'utf8'), '');
+  await assert.rejects(fs.stat(path.join(domain, '.index.lock')), { code: 'ENOENT' });
+  assert.equal(await fs.readFile(other, 'utf8'), 'other writer');
+  assert.deepEqual((await archive.recoverArchive(domain, { legacyStopped: true })).recovered, [two]);
+  assert.deepEqual((await archive.recoverArchive(domain)).recovered, []);
+  assert.deepEqual(await fs.readFile(manifest), complete);
+  await assert.rejects(fs.stat(pending), { code: 'ENOENT' });
+  assert.equal(await fs.readFile(other, 'utf8'), 'other writer');
 });

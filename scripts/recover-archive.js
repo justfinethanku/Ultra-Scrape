@@ -9,5 +9,6 @@ try {
   console.log(JSON.stringify(result, null, 2));
 } catch (err) {
   console.error(err.message);
+  if (err.cleanupWarning) console.error(`WARNING: ${err.cleanupWarning}`);
   process.exitCode = 1;
 }
