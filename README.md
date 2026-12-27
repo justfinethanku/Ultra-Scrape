@@ -248,12 +248,6 @@ already on disk or recorded in the manifest, the next save adds `-2`, `-3`,
 and so on. This includes repeat saves of the same URL. Use the returned path
 to find the new copy. Older copies and their media stay in place.
 
-If the manifest is unreadable or damaged, the save fails and leaves it intact.
-After an abrupt stop, a leftover `.index.json.tmp` can block new saves. Once
-all writers to that domain have stopped, move that file aside and retry.
-Check for unfinished `.article-*` directories or an article that finished
-writing just before the manifest update and is missing from `index.json`.
-
 Each `index.md` (Mike Dion file) includes frontmatter:
 
 ```markdown
@@ -281,6 +275,42 @@ The richer `metadata.json` also contains `url`, `date`, `excerpt`,
 fields are omitted when missing. `original.html`
 contains extracted HTML, not the original HTTP response body. With
 `--no-media`, the `media/` directory is empty and image URLs remain remote.
+
+### Recover an article after an interrupted save
+
+Run recovery if a save reports `Archive busy or interrupted` or an article
+directory is missing from `index.json`. Moving `.index.json.tmp` aside can
+unblock downloads while leaving the article out of the index.
+
+1. Stop downloads to that domain. Use the original archive path on the same
+   host and in the same PID namespace as the writer. Keep the pending file in place.
+2. From the checkout root, run recovery on the directory that contains the
+   domain's `index.json`. Replace the example path with your own.
+
+   ```bash
+   node scripts/recover-archive.js ./output/blog.example.com
+   ```
+
+   Recovery checks the host and process ID in `.index.lock`. If the writer is
+   still running or its status is uncertain, wait for it to finish. If the
+   error asks for `--legacy-stopped`, the pending file has no owner record.
+   Only after confirming that all older writers have stopped, run the command
+   again with `--legacy-stopped` after the path. This flag cannot override a
+   live owner's lock.
+3. Check the JSON output. Each path in `recovered` now appears once in
+   `index.json`. Inspect paths in `skipped` for missing or damaged files.
+   Hidden `.article-*` directories are unfinished saves. Retry those downloads.
+4. Run the command again to verify that `recovered` is empty, then resume
+   downloads.
+
+Recovery keeps existing entries and appends missing paths from completed
+directories, even if the pending file is truncated or missing. It checks the
+metadata, Markdown frontmatter, HTML file, and media directory. New saves also
+record file sizes in `metadata.json` to detect truncated files and missing images.
+Older saves lack those sizes, so check their contents manually if you suspect
+damage. Recovery replaces the index atomically when it adds entries and
+removes the pending file on success. If the index is unreadable or invalid,
+restore it from a known good backup before retrying.
 
 ## ⚙️ What Claude Code Will Do
 
