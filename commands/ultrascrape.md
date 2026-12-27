@@ -64,9 +64,10 @@ tool or ordinary conversation; no tool named `askquestions` is required.
    `summary.attempted`, `summary.succeeded`, failed result entries, and saved
    absolute paths. Individual failures do not make the process exit nonzero.
    Archives contain Markdown, metadata, extracted HTML (despite its
-   `original.html` name), and optional images. Repeated runs overwrite matching
-   date/title directories and append manifest entries. Retain the JSON results
-   if useful; otherwise remove the temporary directory after reporting.
+   `original.html` name), and optional images. Each save appends a manifest
+   entry. Matching date/title directories get numeric suffixes, even for
+   repeated URLs. Retain the JSON results if useful. Otherwise remove the
+   temporary directory after reporting.
 
 ## Error handling
 - Invalid URL: ask for a valid http/https URL.
