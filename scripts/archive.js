@@ -150,7 +150,7 @@ export async function recoverArchive(domainDir, { legacyStopped = false } = {}) 
     const recovered = [];
     const skipped = [];
     for (const entry of entries) {
-      if (!entry.isDirectory() || !/^(undated|\d{4}-\d{2}-\d{2})-/.test(entry.name)) continue;
+      if (!entry.isDirectory() || !/^(undated|\d{4}-\d{2}-\d{2}|[+-]\d{6}-\d{2})-/.test(entry.name)) continue;
       const dir = path.join(domain, entry.name);
       if (recorded.has(dir)) continue;
       const metadata = await completeArticle(dir);
