@@ -35,6 +35,7 @@ export async function download(targetUrl, options = {}) {
     const post = posts[i];
     await sleep(delay);
     logProgress(`[${i + 1}/${posts.length}] ${post.title}`);
+    let result;
     try {
       // Only the user-named single-page source gets allowPrivateNetwork; feed entries and media never inherit it.
       const html = await fetchHtml(post.url, {
@@ -46,11 +47,18 @@ export async function download(targetUrl, options = {}) {
         post,
         { noMedia }
       );
-      const location = await persist(post, { markdown, metadata, mediaFiles, html: cleanedHtml }, outputDir, format);
-      results.push({ url: post.url, status: 'success', path: location });
+      const payload = { markdown, metadata, mediaFiles, html: cleanedHtml };
+      const saved = await persist(post, payload, outputDir, format, { withDetails: true });
+      result = { url: post.url, status: 'success', ...saved };
     } catch (err) {
       logError(`ERROR downloading ${post.url}: ${err.message}`);
-      results.push({ url: post.url, status: 'failed', error: err.message });
+      result = { url: post.url, status: 'failed', error: err.message };
+      if (err.cleanupWarning) result.cleanupWarning = err.cleanupWarning;
+    }
+    results.push(result);
+    if (result.cleanupWarning) {
+      const context = result.path ? `Saved ${result.path}` : `Cleanup for ${post.url}`;
+      console.warn(`WARNING: ${context}. ${result.cleanupWarning}`);
     }
   }
 
@@ -97,11 +105,11 @@ function applyFilters(posts, filters, hardLimit) {
 }
 
 function logProgress(msg) {
-  process.stderr.write(`PROGRESS: ${msg}\\n`);
+  process.stderr.write(`PROGRESS: ${msg}\n`);
 }
 
 function logError(msg) {
-  process.stderr.write(`${msg}\\n`);
+  process.stderr.write(`${msg}\n`);
 }
 
 async function sleep(ms) {

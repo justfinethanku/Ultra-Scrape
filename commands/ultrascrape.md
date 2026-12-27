@@ -62,7 +62,9 @@ tool or ordinary conversation; no tool named `askquestions` is required.
 
 6) Read progress/errors from stderr and inspect `download.json`. Report
    `summary.attempted`, `summary.succeeded`, failed result entries, and saved
-   absolute paths. Individual failures do not make the process exit nonzero.
+   absolute paths. Include any `cleanupWarning` with its result. A successful
+   save with a warning is already indexed. Retrying creates a second copy.
+   Individual failures do not make the process exit nonzero.
    Archives contain Markdown, metadata, extracted HTML (despite its
    `original.html` name), and optional images. Each save appends a manifest
    entry. Matching date/title directories get numeric suffixes, even for
