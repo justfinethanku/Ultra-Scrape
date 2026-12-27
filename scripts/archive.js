@@ -148,6 +148,7 @@ export async function recoverArchive(domainDir, { legacyStopped = false } = {}) 
   const pending = path.join(domain, '.index.json.tmp');
   const lock = await lockArchive(domain, { recovering: true });
   let reserved = false;
+  let recoveryError;
   try {
     const entries = await fs.readdir(domain, { withFileTypes: true });
     const leftover = entries.find(entry => entry.name === '.index.json.tmp');
@@ -176,24 +177,32 @@ export async function recoverArchive(domainDir, { legacyStopped = false } = {}) 
       recovered.push(dir);
     }
     if (recovered.length) await publishManifest(manifestPath, manifest);
-    if (leftover) await fs.unlink(pending);
+    reserved = false;
+    await fs.unlink(pending);
     return { recovered, skipped };
+  } catch (err) {
+    recoveryError = err;
+    if (reserved) await cleanup(err, () => fs.unlink(pending));
+    throw err;
   } finally {
-    try {
-      if (reserved) await fs.unlink(pending);
-    } finally {
-      await lock.release();
-    }
+    if (recoveryError) await cleanup(recoveryError, () => lock.release());
+    else await lock.release();
   }
 }
 
 async function publishManifest(manifestPath, manifest) {
   const temp = `${manifestPath}.${randomUUID()}`;
+  const handle = await fs.open(temp, 'wx');
+  let closeAttempted = false;
   try {
-    await fs.writeFile(temp, JSON.stringify(manifest, null, 2), { flag: 'wx' });
+    await handle.writeFile(JSON.stringify(manifest, null, 2));
+    closeAttempted = true;
+    await handle.close();
     await fs.rename(temp, manifestPath);
-  } finally {
-    await fs.rm(temp, { force: true });
+  } catch (err) {
+    if (!closeAttempted) await cleanup(err, () => handle.close());
+    await cleanup(err, () => fs.rm(temp, { force: true }));
+    throw err;
   }
 }
 
