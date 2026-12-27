@@ -163,6 +163,23 @@ test('recovery checks for truncated content and missing media, then adds repaire
   function byPath(a, b) { return a.path.localeCompare(b.path); }
 });
 
+test('recovery includes expanded years from the writer exactly once', async (t) => {
+  const { root, domain, manifest, pending, items } = await fixture(t);
+  const prior = await fs.readFile(manifest);
+  const dirs = [];
+  for (const date of ['9999-12-31T23:59:59-01:00', '0000-01-01T00:00:00+01:00']) {
+    const post = { url: 'https://archive.example/news', title: 'News', date };
+    dirs.push(await archive.persist(post, { metadata: post, markdown: 'News' }, root, 'markdown'));
+  }
+  const expected = await items();
+  await fs.rename(manifest, pending);
+  await fs.writeFile(manifest, prior);
+  const result = await archive.recoverArchive(domain, { legacyStopped: true });
+  assert.deepEqual(result.recovered.sort(), dirs.sort());
+  assert.deepEqual((await archive.recoverArchive(domain)).recovered, []);
+  assert.deepEqual((await items()).map(item => item.path).sort(), expected.map(item => item.path).sort());
+});
+
 test('recovery preserves both manifests if publishing the repair fails', async (t) => {
   const { domain, manifest, pending, save } = await fixture(t);
   save('two', 'manifest');
