@@ -55,7 +55,8 @@ for (const args of [
   ['--limit', '--no-media'], ['--output', '--no-media'], ['--format'],
   ['--limit', '-1'], ['--limit', '1junk'], ['--delay', 'bad'], ['--limt', '1'], ['--delay', '2147483648'],
   ...['null', '[]', '{"url":[]}', '{"limit":-1}', '{"tags":false}', '{"urls":"single"}', '{"tags":[42]}',
-      '{"dateRange":{"start":"invalid"}}', '{"dateRange":{"from":"2024-01-01"}}', '{']
+      '{"dateRange":{"start":"invalid"}}', '{"dateRange":{"from":"2024-01-01"}}',
+      '{"dateRange":{"start":"2024-02-31"}}', '{"dateRange":{"end":"2023-02-29T23:00:00-03:00"}}', '{']
     .map(json => ['--filters', json])
 ]) {
   test('argument error before discovery for ' + args.join(' '), async () => {
@@ -67,7 +68,8 @@ for (const args of [
   });
 }
 
-for (const body of ['', ' \n\t', '<html><body>   </body></html>']) {
+for (const body of ['', ' \n\t', '<html><body>   </body></html>',
+  '<html><head><title>Loading</title></head><body></body></html>']) {
   test('empty body ' + JSON.stringify(body) + ' fails individually and batch continues', async () => {
     const r = await cli(['--no-media'], body);
     assert.equal(r.code, 0);
@@ -85,6 +87,20 @@ test('zero falls back to 20 articles and 1000 ms, and an explicit output directo
   assert.deepEqual(r.delays, Array(20).fill(1000));
   assert.equal(r.json.results[0].path, 'chosen/first');
 });
+
+for (const [filter, indices] of [
+  [{ urls: [posts[2].url] }, [2]],
+  [{ tags: ['NEWS'] }, [0, 1]],
+  [{ dateRange: { start: '2024-02-29T23:00:00-03:00' } }, [1, 2]],
+  [{ dateRange: { end: '2024-01-01' } }, [0, 1]]
+]) {
+  test('independently select articles by ' + JSON.stringify(filter), async () => {
+    const feed = [posts[0], posts[1], { ...posts[2], tags: ['Newsletter'], date: '2024-03-01T02:00:00Z' }];
+    const r = await cli(['--filters', JSON.stringify(filter)], 'sample', feed);
+    assert.equal(r.code, 0);
+    assert.deepEqual(r.fetched, indices.map(i => posts[i].url));
+  });
+}
 
 test('exact matches, inclusive dates, undated posts and both caps', async () => {
   const filters = {

@@ -132,7 +132,7 @@ async function processHtml(html, post, opts = {}) {
   }
 
   const turndown = new TurndownService({ codeBlockStyle: 'fenced' });
-  const markdown = turndown.turndown(doc.body.innerHTML || contentHtml);
+  const markdown = turndown.turndown(doc.body.innerHTML);
   if (!markdown.trim() && !mediaFiles.length) throw new Error('Empty article content');
 
   const metadata = {
@@ -145,7 +145,7 @@ async function processHtml(html, post, opts = {}) {
     contentLength: parsed?.length || markdown.length
   };
 
-  return { markdown, metadata, mediaFiles, html: doc.body.innerHTML || contentHtml };
+  return { markdown, metadata, mediaFiles, html: doc.body.innerHTML };
 }
 
 function collectImages(doc, baseUrl) {
@@ -240,6 +240,12 @@ function safeResolve(candidate, baseUrl) {
   }
 }
 
+function validDateBound(value) {
+  if (typeof value !== 'string' || Number.isNaN(Date.parse(value))) return false;
+  const iso = /^(?:[+-]\d{6}|\d{4})-\d{2}-(\d{2})/.exec(value.trim());
+  return !iso || new Date(iso[0] + 'T00:00:00Z').getUTCDate() === Number(iso[1]);
+}
+
 function validateFilters(filters) {
   if (!filters || typeof filters !== 'object' || Array.isArray(filters)) {
     throw new Error('--filters requires a JSON object');
@@ -262,7 +268,7 @@ function validateFilters(filters) {
       throw new Error('Invalid dateRange filter');
     }
     for (const [key, value] of Object.entries(dateRange)) {
-      if (!['start', 'end'].includes(key) || typeof value !== 'string' || Number.isNaN(Date.parse(value))) {
+      if (!['start', 'end'].includes(key) || !validDateBound(value)) {
         throw new Error(`Invalid dateRange.${key}`);
       }
     }
