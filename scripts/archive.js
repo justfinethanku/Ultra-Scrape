@@ -3,7 +3,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { lockArchive } from './archive-lock.js';
 
-export async function persist(post, payload, outputDir, format) {
+export async function persist(post, payload, outputDir, format, { withDetails = false } = {}) {
   const base = path.resolve(outputDir);
   const domain = archiveDomain(post.url);
   // Feed metadata is untrusted: never interpolate raw dates into a path.
@@ -16,6 +16,8 @@ export async function persist(post, payload, outputDir, format) {
   const pending = path.join(domainDir, '.index.json.tmp');
   let dir = await fs.mkdtemp(path.join(domainDir, '.article-'));
   let lock;
+  let published;
+  let saveError;
   let reserved = false;
   try {
     const metadata = await stageArticle(dir, post, payload);
@@ -31,13 +33,25 @@ export async function persist(post, payload, outputDir, format) {
     await fs.rename(dir, target);
     dir = target;
     await fs.rename(pending, manifestPath);
-    return dir;
+    published = { path: dir };
   } catch (err) {
-    if (reserved) await fs.rm(pending, { force: true });
-    await fs.rm(dir, { recursive: true, force: true });
+    saveError = err;
+    if (reserved) await cleanup(err, () => fs.rm(pending, { force: true }));
+    await cleanup(err, () => fs.rm(dir, { recursive: true, force: true }));
     throw err;
   } finally {
-    await lock?.release();
+    if (lock) await cleanup(published ?? saveError, () => lock.release());
+  }
+  if (withDetails) return published;
+  if (published.cleanupWarning) console.warn(`WARNING: Saved ${dir}. ${published.cleanupWarning}`);
+  return dir;
+}
+
+async function cleanup(outcome, action) {
+  try {
+    await action();
+  } catch (err) {
+    outcome.cleanupWarning = [outcome.cleanupWarning, err.message].filter(Boolean).join(' ');
   }
 }
 
