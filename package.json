@@ -15,7 +15,7 @@
   },
   "dependencies": {
     "@mozilla/readability": "^0.6.0",
-    "axios": "^1.6.8",
+    "axios": "^1.23.0",
     "fast-xml-parser": "^5.12.1",
     "jsdom": "^29.1.1",
     "mime-types": "^2.1.35",
