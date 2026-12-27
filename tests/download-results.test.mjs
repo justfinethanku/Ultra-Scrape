@@ -33,7 +33,11 @@ async function cli(args, middle = 'sample', feed = posts) {
       return { data: url === posts[1].url ? middle : 'sample' };
     },
     JSDOM, Readability, TurndownService, URL,
-    persist(post, { markdown }, output) { saved.push([post.title, markdown]); return output + '/' + post.title; }
+    persist(post, { markdown }, output, format, options) {
+      saved.push([post.title, markdown]);
+      const path = output + '/' + post.title;
+      return options?.withDetails ? { path } : path;
+    }
   });
   return { code, discoveries, fetched, saved, delays, stderr, json: stdout && JSON.parse(stdout) };
 }
