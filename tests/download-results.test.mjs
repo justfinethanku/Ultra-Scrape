@@ -127,3 +127,79 @@ test('exact matches, inclusive dates, undated posts and both caps', async () => 
   assert.deepEqual((await run('1', 2)).fetched, [posts[0].url]);
   assert.deepEqual((await run('2', 1)).fetched, [posts[0].url]);
 });
+
+const { collectImages, rewriteImageSources } = runInNewContext(
+  source + '\n({ collectImages, rewriteImageSources })',
+  { process: { argv: [] }, URL, validateUrl: (value, base) => new URL(value, base).href }
+);
+const url = 'https://paper.invalid/story';
+const saved = [{ url: 'https://paper.invalid/finch.png', fileName: 'image-001.png' }];
+
+for (const [name, markup] of [
+  ['picture sources cannot override a saved fallback',
+    '<picture><source media="(min-width: 20em)" srcset="/wide.webp 2x"><source srcset="/small.png"><img alt="Bird" src="/finch.png"></picture>'],
+  ['a missing lazy image falls back to a previously saved src',
+    '<img alt="Bird" data-src="/missing.png" src="/finch.png">'],
+  ['a saved img srcset candidate can replace a missing src',
+    '<img alt="Bird" src="/missing.png" srcset="/small.png 1x, /finch.png 2x">'],
+  ['a saved picture candidate can replace a missing fallback',
+    '<picture><source srcset="/finch.png 480w"><img alt="Bird" src="/missing.png"></picture>'],
+  ['blank lazy attributes do not hide a saved src',
+    '<img alt="Bird" data-src="  " data-lazy-src=" " src="/finch.png" srcset="/dense.png 2x">'],
+]) {
+  test(name, () => {
+    const { document } = new JSDOM(markup, { url }).window;
+    rewriteImageSources(document, saved);
+    assert.equal(document.querySelector('img').getAttribute('src'), 'media/image-001.png');
+    assert.equal(document.querySelector('[srcset], [data-src], [data-lazy-src]'), null);
+    assert.equal(new TurndownService().turndown(document.body.innerHTML), '![Bird](media/image-001.png)');
+  });
+}
+
+test('unmatched images and unrelated sources keep their original fallbacks', () => {
+  const markup = '<img src="/finch.png"><section>' +
+    '<picture><source srcset="/crop,/finch.png 2x"><img data-src="/twig.png" src="/leaf.png" srcset="/bud.png 1x"></picture>' +
+    '<video><source src="/flight.mp4"></video></section>';
+  const { document } = new JSDOM(markup, { url }).window;
+  const before = document.body.innerHTML;
+  const section = document.querySelector('section').innerHTML;
+  rewriteImageSources(document, []);
+  assert.equal(document.body.innerHTML, before);
+  rewriteImageSources(document, saved);
+  assert.equal(document.querySelector('section').innerHTML, section);
+});
+
+for (const [name, markup, expected] of [
+  ['a comma in a width candidate',
+    '<picture><source type="image/webp" srcset="/pier.webp 2x">' +
+    '<img alt="Pier" sizes="100vw" srcset="/pier.jpg?resize=600,400 600w, /large.jpg 1200w"></picture>',
+    '/pier.jpg?resize=600,400'],
+  ['a tab before a density descriptor',
+    '<img alt="Pier" srcset="/pier.jpg\t1x, /large.jpg 2x">', '/pier.jpg'],
+]) {
+  test('srcset-only image survives collection and rewriting with ' + name, () => {
+    const text = '<p>' + 'The ferry crosses the sound at dawn. A pilot guides it into port. '.repeat(9) + '</p>';
+    const article = new JSDOM('<article>' + text + markup + text + '</article>', { url });
+    const parsed = new Readability(article.window.document).parse();
+    const { document } = new JSDOM(parsed.content, { url }).window;
+    const urls = Array.from(collectImages(document, url));
+    assert.deepEqual(urls, [new URL(expected, url).href]);
+    rewriteImageSources(document, [{ url: urls[0], fileName: 'image-001.jpg' }]);
+    assert.equal(document.querySelector('img').getAttribute('src'), 'media/image-001.jpg');
+    assert.equal(document.querySelector('[srcset]'), null);
+    const markdown = new TurndownService().turndown(document.body.innerHTML);
+    assert.ok(markdown.includes('![Pier](media/image-001.jpg)'));
+  });
+}
+
+test('collection keeps one preferred image per tag and reuses a saved fallback without extra downloads', () => {
+  const { document } = new JSDOM(
+    '<img src="/finch.png"><picture><source srcset="/large.jpg 2x">' +
+    '<img data-src="/missing.png" data-lazy-src="/other.jpg" src="/finch.png"></picture>' +
+    '<img src="/finch.png" srcset="/tiny.png 1x">', { url }
+  ).window;
+  assert.deepEqual(Array.from(collectImages(document, url)), [saved[0].url, 'https://paper.invalid/missing.png']);
+  rewriteImageSources(document, saved);
+  assert.deepEqual([...document.images].map(img => img.getAttribute('src')), Array(3).fill('media/image-001.png'));
+  assert.equal(document.querySelector('source'), null);
+});
