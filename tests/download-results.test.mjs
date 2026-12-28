@@ -16,9 +16,10 @@ const posts = ['first', 'middle', 'last'].map((title, i) => ({
   date: i === 1 ? null : '2024-01-01'
 }));
 
-async function cli(args, middle = 'sample', feed = posts, media = {}) {
+async function cli(args, middle = 'sample', feed = posts, media = {}, persistErrors = {}) {
   const fetched = [], saved = [], payloads = [], delays = [];
   let code = 0, discoveries = 0, stdout = '', stderr = '';
+  const log = message => { stderr += message + '\n'; };
   await runInNewContext(source, {
     process: {
       argv: ['node', 'download-engine.js', 'https://fixture.invalid/feed', ...args],
@@ -26,7 +27,7 @@ async function cli(args, middle = 'sample', feed = posts, media = {}) {
       stdout: { write: chunk => { stdout += chunk; } },
       exit: n => { code = n; }
     },
-    console: { error: message => { stderr += message; } },
+    console: { error: log, warn: log },
     setTimeout(resolve, ms) { delays.push(ms); resolve(); },
     validateUrl: (value, base) => new URL(value, base).href,
     discover() { discoveries++; return { posts: feed }; },
@@ -39,7 +40,8 @@ async function cli(args, middle = 'sample', feed = posts, media = {}) {
       return { data: url === posts[1].url ? middle : 'sample' };
     },
     JSDOM, Readability, TurndownService, URL, Buffer, path, mimeExtension,
-    persist(post, payload, output, format, options) {
+    async persist(post, payload, output, format, options) {
+      if (persistErrors[post.url]) throw persistErrors[post.url];
       saved.push([post.title, payload.markdown]);
       payloads.push(payload);
       const path = output + '/' + post.title;
@@ -87,6 +89,27 @@ for (const body of ['', ' \n\t', '<html><body>   </body></html>',
     assert.deepEqual(r.saved, [['first', 'sample'], ['last', 'sample']]);
   });
 }
+
+test('CLI preserves a failed write and its cleanup warning and continues the batch', async () => {
+  const error = 'index write failed';
+  const cleanupWarning = 'retired lock removal failed';
+  const r = await cli(['--no-media'], 'sample', posts, {}, {
+    [posts[1].url]: Object.assign(new Error(error), { cleanupWarning })
+  });
+  assert.equal(r.code, 0);
+  assert.deepEqual(r.json.summary, { attempted: 3, succeeded: 2 });
+  assert.deepEqual(r.json.results, [
+    { url: posts[0].url, status: 'success', path: 'output/first' },
+    { url: posts[1].url, status: 'failed', error, cleanupWarning },
+    { url: posts[2].url, status: 'success', path: 'output/last' }
+  ]);
+  assert.deepEqual(r.saved, [['first', 'sample'], ['last', 'sample']]);
+  assert.deepEqual(r.stderr.split('\n').filter(line => /^(ERROR|WARNING)/.test(line)), [
+    `ERROR downloading ${posts[1].url}: ${error}`,
+    `WARNING: Cleanup for ${posts[1].url}. ${cleanupWarning}`
+  ]);
+  assert.doesNotMatch(r.stderr, /\bSaved\b.*\bmiddle\b/i);
+});
 
 for (const media of ['<video controls src="movie.webm"></video>', '<audio><source src="clip.ogg"></audio>']) {
   test('preserve media-only article HTML for ' + media, async () => {
