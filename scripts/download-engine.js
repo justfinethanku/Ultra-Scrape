@@ -159,25 +159,26 @@ function hasEmbeddedMedia(body) {
   return false;
 }
 
+function* srcsetUrls(element) {
+  const srcset = element.getAttribute('srcset') || '';
+  for (const [, url] of srcset.matchAll(/(?:^|,)\s*(\S+?)(?=,?(?:\s|$))/g)) {
+    yield url;
+  }
+}
+
+function* imageUrls(img, sources = []) {
+  for (const key of ['data-src', 'data-lazy-src', 'src']) {
+    const url = img.getAttribute(key)?.trim();
+    if (url) yield url;
+  }
+  yield* srcsetUrls(img);
+  for (const source of sources) yield* srcsetUrls(source);
+}
+
 function collectImages(doc, baseUrl) {
-  const imgs = Array.from(doc.querySelectorAll('img'));
   const urls = [];
-  for (const img of imgs) {
-    const attrs = ['data-src', 'data-lazy-src', 'src'];
-    let candidate = null;
-    for (const key of attrs) {
-      const val = img.getAttribute(key);
-      if (val && val.trim()) {
-        candidate = val.trim();
-        break;
-      }
-    }
-    if (!candidate) {
-      const srcset = img.getAttribute('srcset');
-      if (srcset) {
-        candidate = srcset.split(',')[0]?.trim().split(' ')[0];
-      }
-    }
+  for (const img of doc.querySelectorAll('img')) {
+    const candidate = imageUrls(img).next().value;
     if (!candidate) continue;
     try {
       urls.push(validateUrl(candidate, baseUrl));
@@ -216,29 +217,18 @@ function rewriteImageSources(doc, mediaFiles) {
   const map = new Map(mediaFiles.map((m) => [m.url, m.fileName]));
   const imgs = Array.from(doc.querySelectorAll('img'));
   for (const img of imgs) {
-    const attrs = ['data-src', 'data-lazy-src', 'src'];
-    let candidate = null;
-    for (const key of attrs) {
-      const val = img.getAttribute(key);
-      if (val && val.trim()) {
-        candidate = val.trim();
-        break;
-      }
-    }
-    if (!candidate) {
-      const srcset = img.getAttribute('srcset');
-      if (srcset) {
-        candidate = srcset.split(',')[0]?.trim().split(' ')[0];
-      }
-    }
-    if (!candidate) continue;
-    const resolved = safeResolve(candidate, doc.URL);
-    const fileName = map.get(resolved);
-    if (fileName) {
+    const sources = img.parentElement?.localName === 'picture'
+      ? img.parentElement.querySelectorAll(':scope > source[srcset]')
+      : [];
+    for (const candidate of imageUrls(img, sources)) {
+      const fileName = map.get(safeResolve(candidate, doc.URL));
+      if (!fileName) continue;
       img.setAttribute('src', `media/${fileName}`);
       img.removeAttribute('srcset');
       img.removeAttribute('data-src');
       img.removeAttribute('data-lazy-src');
+      for (const source of sources) source.remove();
+      break;
     }
   }
 }

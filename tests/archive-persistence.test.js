@@ -48,6 +48,34 @@ test('colliding slugs and repeat saves keep each manifest entry and its files to
   }
 });
 
+test('file_sizes records the bytes saved for Markdown with frontmatter, HTML and each attachment', async (t) => {
+  const { save } = await archive(t);
+  const text = 'Café 🌊';
+  const backing = Buffer.alloc(5, 0xaa);
+  backing.set([0x00, 0xff, 0x80], 1);
+  const slice = backing.subarray(1, 4);
+  const dir = await save('a', text, [
+    { fileName: 'empty.bin', buffer: Buffer.alloc(0) },
+    { fileName: 'slice.bin', buffer: slice }
+  ]);
+  const read = (...parts) => fs.readFile(path.join(dir, ...parts));
+  const meta = JSON.parse(await read('metadata.json'));
+  const markdown = await read('index.md');
+  const html = await read('original.html');
+  const empty = await read('media', 'empty.bin');
+  const binary = await read('media', 'slice.bin');
+  assert.ok(markdown.toString().startsWith('---\n'));
+  assert.ok(markdown.toString().endsWith(`\n---\n\n${text}\n`));
+  assert.equal(html.toString(), `<p>${text}</p>`);
+  assert.equal(empty.length, 0);
+  assert.deepEqual(binary, slice);
+  assert.deepEqual(meta.file_sizes, {
+    markdown: markdown.length,
+    html: html.length,
+    media: { 'empty.bin': empty.length, 'slice.bin': binary.length }
+  });
+});
+
 test('both unindexed directories and missing paths in the manifest keep their names', async (t) => {
   const { domain, manifest, save } = await archive(t);
   const base = path.join(domain, 'undated-bulletin');
