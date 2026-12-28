@@ -134,6 +134,51 @@ test('a pending file without an owner requires confirmation that older writers s
   assert.deepEqual(await items(), complete);
 });
 
+test('recovery CLI requires the exact --legacy-stopped flag and reports a legacy repair once', async (t) => {
+  const { domain, manifest, pending, two, save } = await fixture(t);
+  const run = (...args) => spawnSync(process.execPath, ['scripts/recover-archive.js', domain, ...args],
+    { cwd: new URL('../', import.meta.url), encoding: 'utf8', timeout: 10000 });
+  async function snapshot(dir = domain) {
+    const tree = {};
+    for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+      const file = path.join(dir, entry.name);
+      tree[entry.name] = entry.isDirectory() ? await snapshot(file) : await fs.readFile(file);
+    }
+    return tree;
+  }
+
+  const prior = await fs.readFile(manifest);
+  save('two');
+  const metadata = path.join(two, 'metadata.json');
+  const legacy = JSON.parse(await fs.readFile(metadata, 'utf8'));
+  delete legacy.file_sizes;
+  await fs.writeFile(metadata, JSON.stringify(legacy));
+  const partial = path.join(domain, 'undated-partial');
+  await fs.mkdir(partial);
+  const complete = await snapshot();
+  await fs.rename(manifest, pending);
+  await fs.writeFile(manifest, prior);
+  const before = await snapshot();
+
+  for (const [args, message] of [
+    [[], /Stop older writers.*--legacy-stopped/],
+    [['--legacy-stoppedd'], /Usage:.*--legacy-stopped/]
+  ]) {
+    const result = run(...args);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, message);
+    assert.equal(result.stdout, '');
+    assert.deepEqual(await snapshot(), before);
+  }
+  for (const recovered of [[two], []]) {
+    const result = run('--legacy-stopped');
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stderr, '');
+    assert.deepEqual(JSON.parse(result.stdout), { recovered, skipped: [partial] });
+    assert.deepEqual(await snapshot(), complete);
+  }
+});
+
 test('recovery checks for truncated content and missing media, then adds repaired copies by path', async (t) => {
   const { domain, root, manifest, items } = await fixture(t);
   const prior = await items();
