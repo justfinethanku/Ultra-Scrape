@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { JSDOM } from 'jsdom';
 import { Readability } from '@mozilla/readability';
+import { extension as mimeExtension } from 'mime-types';
 import TurndownService from 'turndown';
 
 const source = readFileSync(new URL('../scripts/download-engine.js', import.meta.url), 'utf8')
@@ -14,8 +16,8 @@ const posts = ['first', 'middle', 'last'].map((title, i) => ({
   date: i === 1 ? null : '2024-01-01'
 }));
 
-async function cli(args, middle = 'sample', feed = posts) {
-  const fetched = [], saved = [], savedHtml = [], delays = [];
+async function cli(args, middle = 'sample', feed = posts, media = {}) {
+  const fetched = [], saved = [], payloads = [], delays = [];
   let code = 0, discoveries = 0, stdout = '', stderr = '';
   await runInNewContext(source, {
     process: {
@@ -26,21 +28,25 @@ async function cli(args, middle = 'sample', feed = posts) {
     },
     console: { error: message => { stderr += message; } },
     setTimeout(resolve, ms) { delays.push(ms); resolve(); },
-    validateUrl: url => url,
+    validateUrl: (value, base) => new URL(value, base).href,
     discover() { discoveries++; return { posts: feed }; },
-    fetchResource(url) {
+    fetchResource(url, { binary } = {}) {
       fetched.push(url);
+      if (binary) {
+        if (!media[url]) throw new Error('Missing media fixture');
+        return media[url];
+      }
       return { data: url === posts[1].url ? middle : 'sample' };
     },
-    JSDOM, Readability, TurndownService, URL,
-    persist(post, { markdown, html }, output, format, options) {
-      saved.push([post.title, markdown]);
-      savedHtml.push(html);
+    JSDOM, Readability, TurndownService, URL, Buffer, path, mimeExtension,
+    persist(post, payload, output, format, options) {
+      saved.push([post.title, payload.markdown]);
+      payloads.push(payload);
       const path = output + '/' + post.title;
       return options?.withDetails ? { path } : path;
     }
   });
-  return { code, discoveries, fetched, saved, savedHtml, delays, stderr, json: stdout && JSON.parse(stdout) };
+  return { code, discoveries, fetched, saved, payloads, delays, stderr, json: stdout && JSON.parse(stdout) };
 }
 
 for (const key of ['urls', 'tags']) {
@@ -86,10 +92,54 @@ for (const media of ['<video controls src="movie.webm"></video>', '<audio><sourc
   test('preserve media-only article HTML for ' + media, async () => {
     const r = await cli(['--no-media'], '<article>' + media + '</article>', [posts[1]]);
     assert.equal(r.json.summary.succeeded, 1);
-    assert.match(r.savedHtml[0], /src="(?:movie.webm|clip.ogg)"/);
+    assert.match(r.payloads[0].html, /src="(?:movie.webm|clip.ogg)"/);
     assert.deepEqual(r.fetched, [posts[1].url]);
   });
 }
+
+const full = 'https://fixture.invalid/full';
+const preview = 'https://fixture.invalid/preview.png';
+const lakeArticle = (extra = '') => '<article><p>Our survey boat measures the depth of the lake each spring.</p>' +
+  '<picture><source srcset="/wide.webp 2x"><img alt="Lake" data-src="/full" ' +
+  'data-lazy-src="/other.jpg" src="/preview.png" srcset="/dense.jpg 2x"></picture>' + extra + '</article>';
+const png = { data: Buffer.from([0, 255, 42]), headers: { 'content-type': 'image/png' } };
+
+for (const [name, extra, requests, available] of [
+  ['prefers the lazy image', '', [full], full],
+  ['reuses a saved fallback after a lazy download fails',
+    '<img alt="View" src="/preview.png">', [full, preview], preview]
+]) {
+  test('CLI picture ' + name, async () => {
+    const r = await cli([], lakeArticle(extra), [posts[1]], { [available]: png });
+    assert.deepEqual(r.json.summary, { attempted: 1, succeeded: 1 }, r.stderr);
+    assert.deepEqual(r.fetched, [posts[1].url, ...requests]);
+    if (available === preview) assert.ok(r.stderr.includes('Image download failed ' + full));
+    const { mediaFiles, html, markdown } = r.payloads[0];
+    assert.equal(mediaFiles.length, 1);
+    const [file] = mediaFiles;
+    assert.equal(file.url, available);
+    assert.deepEqual(file.buffer, png.data);
+    assert.match(file.fileName, /^image-\d+\.png$/);
+    const local = 'media/' + file.fileName;
+    const doc = JSDOM.fragment(html);
+    assert.equal(doc.querySelector('picture img').getAttribute('src'), local);
+    assert.ok(markdown.includes('![Lake](' + local + ')'), markdown);
+    assert.equal(doc.querySelector('source, [srcset], [data-src], [data-lazy-src]'), null, html);
+  });
+}
+
+test('CLI picture keeps remote references with --no-media', async () => {
+  const r = await cli(['--no-media'], lakeArticle(), [posts[1]], { [full]: png });
+  assert.deepEqual(r.json.summary, { attempted: 1, succeeded: 1 }, r.stderr);
+  assert.deepEqual(r.fetched, [posts[1].url]);
+  const { mediaFiles, html, markdown } = r.payloads[0];
+  assert.equal(mediaFiles.length, 0);
+  const doc = JSDOM.fragment(html);
+  assert.equal(doc.querySelector('picture img').getAttribute('src'), preview);
+  assert.equal(doc.querySelector('picture img').getAttribute('data-src'), '/full');
+  assert.equal(doc.querySelector('picture source').getAttribute('srcset'), 'https://fixture.invalid/wide.webp 2x');
+  assert.ok(markdown.includes('![Lake](' + preview + ')'), markdown);
+});
 
 test('zero falls back to 20 articles and 1000 ms, and an explicit output directory is respected', async () => {
   const feed = Array.from({ length: 21 }, (_, i) => ({ ...posts[0], url: posts[0].url + i }));
