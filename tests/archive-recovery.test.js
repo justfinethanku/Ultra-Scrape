@@ -117,6 +117,35 @@ test('recovery preserves a damaged live manifest and the pending copy', async (t
   assert.deepEqual(await fs.readFile(pending), before);
 });
 
+test('recovery CLI reports the manifest error before the cleanup warning', async (t) => {
+  const { domain, manifest, pending } = await fixture(t);
+  const invalid = '{"items":null}';
+  await fs.writeFile(manifest, invalid);
+  const run = `
+    import fs from 'node:fs/promises';
+    import path from 'node:path';
+    const pending = path.resolve(process.argv[2], '.index.json.tmp');
+    const { unlink } = fs;
+    fs.unlink = async file => {
+      if (file !== pending) return unlink(file);
+      fs.unlink = unlink;
+      throw new Error('reservation busy');
+    };
+    await import(process.argv[1]);
+  `;
+  const result = spawnSync(process.execPath,
+    ['--input-type=module', '-e', run, './scripts/recover-archive.js', domain],
+    { cwd: new URL('../', import.meta.url), encoding: 'utf8', timeout: 10000 });
+  assert.equal(result.status, 1, result.stderr);
+  assert.equal(result.stdout, '');
+  assert.deepEqual(result.stderr.trimEnd().split(/\r?\n/), [
+    `Invalid archive manifest: ${manifest}`, 'WARNING: reservation busy'
+  ]);
+  assert.equal(await fs.readFile(manifest, 'utf8'), invalid);
+  assert.equal(await fs.readFile(pending, 'utf8'), '');
+  await assert.rejects(fs.stat(path.join(domain, '.index.lock')), { code: 'ENOENT' });
+});
+
 test('a pending file without an owner requires confirmation that older writers stopped', async (t) => {
   const { domain, manifest, pending, items, save } = await fixture(t);
   const prior = await items();
